@@ -13,7 +13,6 @@ import {
   Sparkles
 } from 'lucide-react';
 import { formatKpiNumber, downloadCriteriosWorkbook } from '../utils/excelParser';
-import { CarteraCreditoUmbralesGraphic } from './CarteraCreditoUmbralesGraphic';
 import { IsrClasificacionGraphic } from './IsrClasificacionGraphic';
 import { InterempresasGraphic } from './InterempresasGraphic';
 import { IvaClasificacionGraphic } from './IvaClasificacionGraphic';
@@ -37,10 +36,24 @@ interface KpiCriteria {
 const KPI_CRITERIA_DATA: KpiCriteria[] = [
   {
     id: 'asociados-ctas-mayor',
-    name: 'ASOCIADOS Y CTAS DE MAYOR',
+    name: 'ASOCIADOS',
+    category: 'Cuentas y Partidas Abiertas',
+    maxScore: 3.5,
+    objective: 'Garantizar la correcta identificación, gestión y control de la antigüedad de saldos en las cuentas de asociados, asegurando que las compensaciones, cobros y pagos se realicen conforme a las políticas internas y evitando saldos vencidos superiores a 90 días no justificados por la operación.',
+    scales: [
+      { description: '0 a 30 días', score: 3.5, level: 'excelente' },
+      { description: '31 a 90 días', score: 3.0, level: 'excelente' },
+      { description: '91 a 120 días', score: 2.5, level: 'bueno' },
+      { description: '121 a 180 días', score: 2.0, level: 'regular' },
+      { description: 'Mayor a 180 días', score: 1.0, level: 'critico' },
+    ],
+  },
+  {
+    id: 'asociados-ctas-mayor-2',
+    name: 'CTAS DE MAYOR',
     category: 'Cuentas y Partidas Abiertas',
     maxScore: 3.0,
-    objective: 'Garantizar la correcta identificación, gestión y control de la antigüedad de saldos en las cuentas de asociados y cuentas de Mayor, asegurando que las compensaciones, cobros y pagos se realicen conforme a las políticas internas y evitando saldos vencidos superiores a 90 días no justificados por la operación.',
+    objective: 'Garantizar la correcta identificación, gestión y control de la antigüedad de saldos en las cuentas de Mayor, asegurando que las compensaciones, cobros y pagos se realicen conforme a las políticas internas y evitando saldos vencidos superiores a 90 días no justificados por la operación.',
     scales: [
       { description: '1 a 90 días', score: 3.0, level: 'excelente' },
       { description: '91 a 120 días', score: 2.5, level: 'bueno' },
@@ -57,7 +70,6 @@ const KPI_CRITERIA_DATA: KpiCriteria[] = [
     scales: [
       { description: 'Sin diferencias', score: 3.5, level: 'excelente' },
       { description: 'Diferencias conciliadas antes del pago de Impuestos', score: 3.0, level: 'excelente' },
-      { description: 'Diferencias conciliadas despues del pago de Impuestos', score: 2.0, level: 'regular' },
       { description: 'Diferencias sin conciliar', score: 1.0, level: 'critico' },
     ],
   },
@@ -70,7 +82,6 @@ const KPI_CRITERIA_DATA: KpiCriteria[] = [
     scales: [
       { description: 'Sin diferencias', score: 3.5, level: 'excelente' },
       { description: 'Diferencias conciliadas antes del pago de Impuestos', score: 3.0, level: 'excelente' },
-      { description: 'Diferencias conciliadas despues del pago de Impuestos', score: 2.0, level: 'regular' },
       { description: 'Diferencias sin conciliar', score: 1.0, level: 'critico' },
     ],
   },
@@ -93,9 +104,7 @@ const KPI_CRITERIA_DATA: KpiCriteria[] = [
     maxScore: 3.5,
     objective: 'Garantizar la liquidez, transparencia operativa entre filiales mediante la liquidación y conciliación del 100% de las operaciones interempresas dentro del periodo corriente (≤30 días), eliminando saldos mayores a 60 días.',
     scales: [
-      { description: 'PA Abiertas de 0-30 días', score: 3.5, level: 'excelente' },
-      { description: 'PA Abiertas de 31-60 días', score: 3.0, level: 'excelente' },
-      { description: 'PA Abiertas mayores a 60 días', score: 2.0, level: 'regular' },
+      { description: '', score: 3.5, level: 'excelente' },
     ],
   },
   {
@@ -139,25 +148,20 @@ const KPI_CRITERIA_DATA: KpiCriteria[] = [
     name: 'CARTERA DE CRÉDITO',
     category: 'Crédito y Cartera',
     maxScore: 3.0,
-    objective: 'Garantizar la exactitud e integridad financiera de las cuentas por cobrar, asegurando que no existan discrepancias materiales entre la operación comercial (sistema de clientes) y la contabilidad (SAP). manteniendo las partidas en conciliación en el umbral minimo aceptable.',
+    objective: 'Garantizar la exactitud e integridad financiera de las cuentas por cobrar, asegurando que no existan discrepancias entre la operación comercial (sistema de clientes) y la contabilidad (SAP).',
     scales: [
       {
-        description: 'Conciliado Sin diferencias',
+        description: 'Conciliado Con Integración de Diferencias',
         score: 3.0,
         level: 'excelente',
       },
       {
-        description: 'Variación acumulada dentro del umbral de ±5%. (Umbral determinado de partidas en conciliación del acumulado 2026)',
-        score: 2.5,
-        level: 'bueno',
-      },
-      {
-        description: 'Variación superior al 5%, sujeta a análisis operativo y validación de causas. (Umbral determinado de partidas en conciliación de diciembre 2025)',
-        score: 1.5,
+        description: 'Conciliado Sin Integración de Diferencias',
+        score: 2.0,
         level: 'regular',
       },
       {
-        description: 'Incrementos recurrentes o acumulaciones que excedan al 10% y no correspondan al comportamiento normal del ciclo de corte. (Umbral determinado de partidas en conciliación de diciembre 2025)',
+        description: 'No Conciliado y No Integrado',
         score: 1.0,
         level: 'critico',
       },
@@ -584,13 +588,12 @@ export const CriteriosEvaluacionTab: React.FC<CriteriosEvaluacionTabProps> = ({ 
                         )}
 
                         <td className="py-3.5 px-4 text-gray-800 font-medium text-[17px] border-r border-gray-200 align-top">
-                          <div className="flex items-center gap-2.5">
-                            <span className={`w-2.5 h-2.5 rounded-full shrink-0 shadow-2xs ${getSemaforoDetails(scale.score, scale.level).dotClass}`} />
-                            <span>{scale.description}</span>
-                          </div>
-                          {kpi.id === 'cartera-credito' && sIdx === kpi.scales.length - 1 && (
-                            <CarteraCreditoUmbralesGraphic />
-                          )}
+                          {scale.description ? (
+                            <div className="flex items-center gap-2.5">
+                              <span className={`w-2.5 h-2.5 rounded-full shrink-0 shadow-2xs ${getSemaforoDetails(scale.score, scale.level).dotClass}`} />
+                              <span>{scale.description}</span>
+                            </div>
+                          ) : null}
                           {kpi.id === 'isr' && sIdx === kpi.scales.length - 1 && (
                             <IsrClasificacionGraphic />
                           )}
@@ -603,7 +606,7 @@ export const CriteriosEvaluacionTab: React.FC<CriteriosEvaluacionTabProps> = ({ 
                         </td>
 
                         <td className="py-3.5 px-4 text-center align-top pt-4">
-                          {renderBadge(scale.score, scale.level)}
+                          {kpi.id === 'intercias' ? null : renderBadge(scale.score, scale.level)}
                         </td>
                       </tr>
                     );

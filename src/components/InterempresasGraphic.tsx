@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ZoomIn, X, FileSpreadsheet } from 'lucide-react';
 
-export const INTEREMPRESAS_IMAGE_SRC = '/assets/aistudio/image_4f57d2f0.png';
+export const INTEREMPRESAS_IMAGE_SRC = '/assets/aistudio/image_c6d0f708.png';
 
 export const InterempresasTablaVisual: React.FC<{ className?: string }> = ({ className = 'w-full h-auto' }) => {
   return (
@@ -18,7 +18,7 @@ export const InterempresasGraphic: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
 
   return (
-    <div className="mt-2.5 pt-2 border-t border-purple-200/70 max-w-[240px]">
+    <div className="max-w-[240px]">
       <div className="flex items-center justify-between mb-1">
         <div className="flex items-center gap-1">
           <FileSpreadsheet className="w-3.5 h-3.5 text-[#854E8D]" />

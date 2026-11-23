@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ZoomIn, X, FileSpreadsheet } from 'lucide-react';
 
-export const ISR_IMAGE_SRC = '/assets/aistudio/image_b4baa9c7.png';
+export const ISR_IMAGE_SRC = '/assets/aistudio/isr_kpi_cuadro_22000001.jpg';
 
 export const IsrClasificacionTablaVisual: React.FC<{ className?: string }> = ({ className = 'w-full h-auto' }) => {
   return (

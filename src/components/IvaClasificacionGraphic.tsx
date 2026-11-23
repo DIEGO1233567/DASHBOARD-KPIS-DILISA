@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ZoomIn, X, FileSpreadsheet } from 'lucide-react';
 
-export const IVA_IMAGE_SRC = '/assets/aistudio/image_18f60918.png';
+export const IVA_IMAGE_SRC = '/assets/aistudio/image_235ea682.png';
 
 export const IvaClasificacionTablaVisual: React.FC<{ className?: string }> = ({ className = 'w-full h-auto' }) => {
   return (
