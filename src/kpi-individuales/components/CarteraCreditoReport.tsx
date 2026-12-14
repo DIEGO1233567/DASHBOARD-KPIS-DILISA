@@ -1,0 +1,99 @@
+import React, { useState } from 'react';
+import { 
+  ArrowUp
+} from 'lucide-react';
+import { CarteraCreditoMatriz, CarteraPeriodMode } from './CarteraCreditoMatriz';
+import { PdfExportButton } from './PdfExportButton';
+import { exportCarteraCreditoPdf } from '../utils/exportCarteraCreditoPdf';
+import { useCurrencyUnit } from '../context/CurrencyUnitContext';
+
+interface CarteraCreditoReportProps {
+  className?: string;
+  rubroNumero?: number;
+  totalRubros?: number;
+}
+
+export const CarteraCreditoReport: React.FC<CarteraCreditoReportProps> = ({
+  className = '',
+  rubroNumero = 1,
+}) => {
+  const { unit } = useCurrencyUnit();
+  const [activePeriod, setActivePeriod] = useState<CarteraPeriodMode>('septiembre');
+
+  const handleExportPdf = () => {
+    exportCarteraCreditoPdf({
+      period: activePeriod,
+      responsable: 'MIGUEL PUEBLA',
+      area: 'NEGOCIOS FINANCIEROS',
+      unit,
+      filename: 'Liverpool_KPI_Cartera_Credito_Direccion',
+    });
+  };
+
+  const handleScrollToTop = () => {
+    const el = document.getElementById('reporte-indice-general');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  return (
+    <section 
+      className={`bg-white rounded-2xl border-2 border-[#8A185B]/30 shadow-xl overflow-hidden mt-8 scroll-mt-28 ${className}`} 
+      id="rubro-cartera-credito"
+    >
+      {/* ========================================================================= */}
+      {/* Encabezado Principal en Rosa Mexicano Profundo (#8A185B)                  */}
+      {/* ========================================================================= */}
+      <div className="px-6 py-5 bg-gradient-to-r from-[#8A185B] via-[#7D1A56] to-[#661144] text-white border-b-2 border-[#E86C1D] flex flex-col md:flex-row md:items-center md:justify-between gap-4 shadow-md">
+        <div className="flex items-center gap-3">
+          <div className="w-12 h-12 rounded-xl bg-[#661144] text-white flex items-center justify-center font-black text-xl shadow-md border-2 border-white/40 shrink-0">
+            {rubroNumero}
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="text-2xl sm:text-3xl font-black text-white tracking-wider drop-shadow-md border-b-2 border-[#E86C1D] pb-0.5 uppercase">
+                KPI CARTERA DE CRÉDITO
+              </h2>
+            </div>
+          </div>
+        </div>
+
+        {/* Acciones: PDF Dirección y Volver al Índice */}
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <PdfExportButton
+            elementId="rubro-cartera-credito"
+            title="KPI CARTERA DE CRÉDITO"
+            kpiSubtitle="Conciliación Sistema de Crédito vs Contabilidad (SAP)"
+            periodo={activePeriod === 'todos' ? 'Acumulado 2024' : `${activePeriod.toUpperCase()} 2024`}
+            filename="Liverpool_KPI_Cartera_Credito_Direccion"
+            onExport={handleExportPdf}
+          />
+
+          <button
+            type="button"
+            onClick={handleScrollToTop}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-black bg-white/15 hover:bg-white/25 text-white border border-white/30 transition-all shadow-2xs cursor-pointer active:scale-95"
+            title="Volver al Índice General"
+          >
+            <ArrowUp className="w-3.5 h-3.5" />
+            Volver al Índice
+          </button>
+        </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* CUERPO: CONCILIACIÓN SISTEMA DE CRÉDITO VS CONTABILIDAD (SAP)             */}
+      {/* ========================================================================= */}
+      <div className="p-6 sm:p-8 space-y-8 bg-white font-sans">
+        {/* MATRIZ DE CONCILIACIÓN SISTEMA DE CRÉDITO VS CONTABILIDAD (SAP) */}
+        <CarteraCreditoMatriz 
+          activePeriod={activePeriod}
+          onPeriodChange={setActivePeriod}
+        />
+      </div>
+    </section>
+  );
+};
