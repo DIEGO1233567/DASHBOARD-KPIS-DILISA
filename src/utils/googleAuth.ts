@@ -105,14 +105,22 @@ export async function fetchGoogleUserInfo(accessToken: string): Promise<GoogleUs
   }
 }
 
-/**
- * Requests an OAuth 2.0 Access Token from Google using the Google Identity Services popup
- */
-export async function requestGoogleAccessToken(
+// Preload Google Identity Services script eagerly so user-click OAuth popups run synchronously without popup blockers
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  setTimeout(() => {
+    loadGsiScript().catch(() => {});
+  }, 100);
+}
+
+let inFlightInteractivePromise: Promise<{ accessToken: string; userInfo: GoogleUserInfo | null; expiresIn: number }> | null = null;
+
+async function runTokenRequest(
   customClientId?: string,
   hintEmail?: string
 ): Promise<{ accessToken: string; userInfo: GoogleUserInfo | null; expiresIn: number }> {
-  await loadGsiScript();
+  if (!window.google?.accounts?.oauth2) {
+    await loadGsiScript();
+  }
 
   const clientId = customClientId?.trim() || getSavedClientId() || '';
 
@@ -124,9 +132,11 @@ export async function requestGoogleAccessToken(
     throw new Error('Google Identity Services no está disponible en este momento.');
   }
 
+  const resolvedPrompt = hintEmail ? '' : 'select_account';
+
   return new Promise((resolve, reject) => {
     try {
-      const client = window.google.accounts.oauth2.initTokenClient({
+      const client = window.google!.accounts!.oauth2!.initTokenClient({
         client_id: clientId,
         scope: GOOGLE_SCOPES,
         callback: async (response) => {
@@ -156,13 +166,33 @@ export async function requestGoogleAccessToken(
             reject(new Error(err?.message || 'Error en la autenticación de Google'));
           }
         },
-        hint: hintEmail,
-        prompt: hintEmail ? '' : 'select_account',
+        ...(hintEmail ? { hint: hintEmail } : {}),
+        prompt: resolvedPrompt,
       });
 
-      client.requestAccessToken({ prompt: 'select_account' });
+      client.requestAccessToken({
+        prompt: resolvedPrompt,
+        ...(hintEmail ? { hint: hintEmail } : {}),
+      });
     } catch (err: any) {
       reject(err);
     }
   });
+}
+
+/**
+ * Requests an OAuth 2.0 Access Token from Google using the Google Identity Services popup.
+ * MUST ONLY be called from a direct user gesture (button click) so browsers never block the popup.
+ */
+export async function requestGoogleAccessToken(
+  customClientId?: string,
+  hintEmail?: string
+): Promise<{ accessToken: string; userInfo: GoogleUserInfo | null; expiresIn: number }> {
+  if (inFlightInteractivePromise) {
+    return inFlightInteractivePromise;
+  }
+  inFlightInteractivePromise = runTokenRequest(customClientId, hintEmail).finally(() => {
+    inFlightInteractivePromise = null;
+  });
+  return inFlightInteractivePromise;
 }

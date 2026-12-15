@@ -152,17 +152,107 @@ export interface ParseResult {
   headers: string[];
 }
 
+export interface MatrixParseResult {
+  headers: string[];
+  records: any[];
+}
+
+export function parseCsvTextToMatrix(csvText: string): any[][] {
+  const wb = XLSX.read(csvText, { type: 'string', cellDates: true });
+  const firstSheetName = wb.SheetNames[0];
+  if (!firstSheetName) return [];
+  const sheet = wb.Sheets[firstSheetName];
+  if (!sheet || !sheet['!ref']) return [];
+  return XLSX.utils.sheet_to_json<any[]>(sheet, { header: 1, defval: '' });
+}
+
+export function parseRawMatrixToRecords(rawMatrix: any[][]): MatrixParseResult {
+  if (!Array.isArray(rawMatrix) || rawMatrix.length === 0) {
+    return { headers: [], records: [] };
+  }
+
+  const KEYWORDS = [
+    'sociedad', 'soc', 'contralor', 'importe', 'clase', 'kpi',
+    'cuenta', 'documento', 'fecha', 'texto', 'periodo', 'ejercicio',
+    'antiguedad', 'aging', 'moneda', 'bukrs', 'deudor', 'acreedor',
+    'saldo', 'denominacion', 'nombre', 'responsable', 'año', 'ano'
+  ];
+
+  let bestHeaderRowIndex = 0;
+  let maxKeywordScore = -1;
+  const rowsToScan = Math.min(25, rawMatrix.length);
+
+  for (let r = 0; r < rowsToScan; r++) {
+    const row = rawMatrix[r];
+    if (!Array.isArray(row) || row.length === 0) continue;
+
+    let keywordScore = 0;
+    let nonEmptyCells = 0;
+
+    row.forEach((cell) => {
+      if (cell !== undefined && cell !== null && String(cell).trim() !== '') {
+        nonEmptyCells++;
+        const cellStr = String(cell).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        if (KEYWORDS.some((kw) => cellStr.includes(kw))) {
+          keywordScore++;
+        }
+      }
+    });
+
+    if (keywordScore > maxKeywordScore && (keywordScore >= 2 || nonEmptyCells >= 4)) {
+      maxKeywordScore = keywordScore;
+      bestHeaderRowIndex = r;
+    }
+  }
+
+  const headerRow = (rawMatrix[bestHeaderRowIndex] || []) as any[];
+  const sheetHeaders: string[] = [];
+
+  headerRow.forEach((col, colIdx) => {
+    let title = String(col ?? '').trim().replace(/\r?\n/g, ' ');
+    if (!title) {
+      title = `Columna_${colIdx + 1}`;
+    }
+    sheetHeaders.push(title);
+  });
+
+  const jsonRecords: any[] = [];
+  for (let r = bestHeaderRowIndex + 1; r < rawMatrix.length; r++) {
+    const rowData = rawMatrix[r] as any[];
+    if (!rowData || rowData.every((cell) => cell === '' || cell === null || cell === undefined)) {
+      continue;
+    }
+
+    const rowObj: Record<string, any> = {};
+    sheetHeaders.forEach((colName, cIdx) => {
+      const val = rowData[cIdx];
+      rowObj[colName] = val !== undefined ? val : '';
+    });
+
+    if (rowData[5] !== undefined && rowData[5] !== '') {
+      rowObj['__col_F'] = rowData[5];
+    }
+    if (rowData[14] !== undefined && rowData[14] !== '') {
+      rowObj['__col_O'] = rowData[14];
+    }
+    if (rowData[29] !== undefined && rowData[29] !== '') {
+      rowObj['__col_AD'] = rowData[29];
+    }
+    if (rowData[30] !== undefined && rowData[30] !== '') {
+      rowObj['__col_AE'] = rowData[30];
+    }
+    rowObj['__col_raw_row'] = rowData;
+
+    jsonRecords.push(rowObj);
+  }
+
+  return { headers: sheetHeaders, records: jsonRecords };
+}
+
 export function parseExcelWorkbook(dataBuffer: ArrayBuffer): ParseResult {
   const workbook = XLSX.read(dataBuffer, { type: 'array', cellDates: true });
   const sheetNames = workbook.SheetNames;
   const recordsBySheet: Record<string, any[]> = {};
-
-  const KEYWORDS = [
-    'sociedad', 'soc', 'contralor', 'importe', 'clase', 'kpi', 
-    'cuenta', 'documento', 'fecha', 'texto', 'periodo', 'ejercicio', 
-    'antiguedad', 'aging', 'moneda', 'bukrs', 'deudor', 'acreedor', 
-    'saldo', 'denominacion', 'nombre', 'responsable', 'año', 'ano'
-  ];
 
   let headers: string[] = [];
   let maxSheetRecords = -1;
@@ -174,88 +264,8 @@ export function parseExcelWorkbook(dataBuffer: ArrayBuffer): ParseResult {
       return;
     }
 
-    // Read as 2D array
     const rawMatrix = XLSX.utils.sheet_to_json<any[]>(sheet, { header: 1, defval: '' });
-    
-    if (rawMatrix.length === 0) {
-      recordsBySheet[name] = [];
-      return;
-    }
-
-    // Smart Header Row Detection: scan first 25 rows for the row containing accounting keywords
-    let bestHeaderRowIndex = 0;
-    let maxKeywordScore = -1;
-    const rowsToScan = Math.min(25, rawMatrix.length);
-
-    for (let r = 0; r < rowsToScan; r++) {
-      const row = rawMatrix[r];
-      if (!Array.isArray(row) || row.length === 0) continue;
-
-      let keywordScore = 0;
-      let nonEmptyCells = 0;
-
-      row.forEach(cell => {
-        if (cell !== undefined && cell !== null && String(cell).trim() !== '') {
-          nonEmptyCells++;
-          const cellStr = String(cell).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-          if (KEYWORDS.some(kw => cellStr.includes(kw))) {
-            keywordScore++;
-          }
-        }
-      });
-
-      if (keywordScore > maxKeywordScore && (keywordScore >= 2 || nonEmptyCells >= 4)) {
-        maxKeywordScore = keywordScore;
-        bestHeaderRowIndex = r;
-      }
-    }
-
-    const headerRow = (rawMatrix[bestHeaderRowIndex] || []) as any[];
-    const sheetHeaders: string[] = [];
-
-    // Clean and normalize header names
-    headerRow.forEach((col, colIdx) => {
-      let title = String(col ?? '').trim().replace(/\r?\n/g, ' ');
-      if (!title) {
-        title = `Columna_${colIdx + 1}`;
-      }
-      sheetHeaders.push(title);
-    });
-
-    // Convert rows from bestHeaderRowIndex + 1 onwards into key-value objects
-    const jsonRecords: any[] = [];
-    for (let r = bestHeaderRowIndex + 1; r < rawMatrix.length; r++) {
-      const rowData = rawMatrix[r] as any[];
-      // Skip completely empty rows
-      if (!rowData || rowData.every(cell => cell === '' || cell === null || cell === undefined)) {
-        continue;
-      }
-
-      const rowObj: Record<string, any> = {};
-      sheetHeaders.forEach((colName, cIdx) => {
-        const val = rowData[cIdx];
-        rowObj[colName] = val !== undefined ? val : '';
-      });
-
-      // Explicitly capture Column F (index 5) and Column O (index 14) from Excel
-      if (rowData[5] !== undefined && rowData[5] !== '') {
-        rowObj['__col_F'] = rowData[5];
-      }
-      if (rowData[14] !== undefined && rowData[14] !== '') {
-        rowObj['__col_O'] = rowData[14];
-      }
-      // Explicitly capture Column AD (index 29, column 30 in Excel) - KPI NUM
-      if (rowData[29] !== undefined && rowData[29] !== '') {
-        rowObj['__col_AD'] = rowData[29];
-      }
-      // Explicitly capture Column AE (index 30, column 31 in Excel) - Contralor Base de Datos
-      if (rowData[30] !== undefined && rowData[30] !== '') {
-        rowObj['__col_AE'] = rowData[30];
-      }
-      rowObj['__col_raw_row'] = rowData;
-
-      jsonRecords.push(rowObj);
-    }
+    const { headers: sheetHeaders, records: jsonRecords } = parseRawMatrixToRecords(rawMatrix);
 
     recordsBySheet[name] = jsonRecords;
 

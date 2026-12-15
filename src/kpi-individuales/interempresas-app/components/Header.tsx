@@ -5,7 +5,6 @@ import {
   FileText,
   LogIn,
   CheckCircle2,
-  FileSpreadsheet,
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -51,11 +50,6 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
 
             <div className="flex items-center gap-2 flex-wrap mt-2 text-xs text-pink-100 font-medium">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-black/25 border border-white/15">
-                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
-                <span>Fuente exclusiva: Google Sheets en vivo</span>
-              </span>
-
               {totalRows > 0 && (
                 <span className="bg-black/35 px-2.5 py-0.5 rounded-full text-white font-black text-xs border border-white/20 shadow-2xs">
                   {totalRows.toLocaleString('es-MX')} registros

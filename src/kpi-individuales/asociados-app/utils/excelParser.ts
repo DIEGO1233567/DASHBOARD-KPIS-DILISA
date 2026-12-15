@@ -151,70 +151,121 @@ export interface ParseResult {
   headers: string[];
 }
 
+export interface MatrixParseResult {
+  headers: string[];
+  records: any[];
+}
+
+export function parseCsvTextToMatrix(csvText: string): any[][] {
+  const wb = XLSX.read(csvText, { type: 'string', cellDates: true });
+  const firstSheetName = wb.SheetNames[0];
+  if (!firstSheetName) return [];
+  const sheet = wb.Sheets[firstSheetName];
+  if (!sheet || !sheet['!ref']) return [];
+  return XLSX.utils.sheet_to_json<any[]>(sheet, { header: 1, defval: '' });
+}
+
+export function parseRawMatrixToRecords(rawMatrix: any[][]): MatrixParseResult {
+  if (!Array.isArray(rawMatrix) || rawMatrix.length === 0) {
+    return { headers: [], records: [] };
+  }
+
+  const KEYWORDS = [
+    'area', 'responsable', 'contralor', 'conralor', 'asoc', 'asociado',
+    'soc', 'sociedad', 'saldo', 'importe', 'partida', 'partidas',
+    'promedio', 'kpi', 'tipo', 'periodo', 'trimestre', 'antiguedad', 'calificacion'
+  ];
+
+  let bestHeaderRowIndex = 0;
+  let maxKeywordScore = -1;
+  const rowsToScan = Math.min(25, rawMatrix.length);
+
+  for (let r = 0; r < rowsToScan; r++) {
+    const row = rawMatrix[r];
+    if (!Array.isArray(row) || row.length === 0) continue;
+
+    let keywordScore = 0;
+    let nonEmptyCells = 0;
+
+    row.forEach((cell) => {
+      if (cell !== undefined && cell !== null && String(cell).trim() !== '') {
+        nonEmptyCells++;
+        const cellStr = String(cell)
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+        if (KEYWORDS.some((kw) => cellStr.includes(kw))) {
+          keywordScore++;
+        }
+      }
+    });
+
+    if (keywordScore > maxKeywordScore && (keywordScore >= 2 || nonEmptyCells >= 4)) {
+      maxKeywordScore = keywordScore;
+      bestHeaderRowIndex = r;
+    }
+  }
+
+  const headerRow = (rawMatrix[bestHeaderRowIndex] || []) as any[];
+  const sheetHeaders: string[] = [];
+
+  const usedHeaders = new Set<string>();
+  headerRow.forEach((col, colIdx) => {
+    let baseTitle = String(col ?? '').trim().replace(/\r?\n/g, ' ');
+    if (!baseTitle) {
+      baseTitle = `Columna_${colIdx + 1}`;
+    }
+    let uniqueTitle = baseTitle;
+    let dupIndex = 2;
+    while (usedHeaders.has(uniqueTitle)) {
+      uniqueTitle = `${baseTitle} (${dupIndex++})`;
+    }
+    usedHeaders.add(uniqueTitle);
+    sheetHeaders.push(uniqueTitle);
+  });
+
+  const jsonRecords: any[] = [];
+  for (let r = bestHeaderRowIndex + 1; r < rawMatrix.length; r++) {
+    const rowData = rawMatrix[r] as any[];
+    if (!rowData || rowData.every((cell) => cell === '' || cell === null || cell === undefined)) {
+      continue;
+    }
+
+    const rowObj: Record<string, any> = {};
+    sheetHeaders.forEach((colName, cIdx) => {
+      const val = rowData[cIdx];
+      rowObj[colName] = val !== undefined ? val : '';
+    });
+    jsonRecords.push(rowObj);
+  }
+
+  return { headers: sheetHeaders, records: jsonRecords };
+}
+
 export function parseExcelWorkbook(dataBuffer: ArrayBuffer): ParseResult {
   const workbook = XLSX.read(dataBuffer, { type: 'array', cellDates: true });
   const sheetNames = workbook.SheetNames;
   const recordsBySheet: Record<string, any[]> = {};
 
   let headers: string[] = [];
+  let maxSheetRecords = -1;
 
-  sheetNames.forEach((name, idx) => {
+  sheetNames.forEach((name) => {
     const sheet = workbook.Sheets[name];
     if (!sheet || !sheet['!ref']) {
       recordsBySheet[name] = [];
       return;
     }
 
-    // Read as 2D array to ensure Row 1 is strictly treated as column headers
     const rawMatrix = XLSX.utils.sheet_to_json<any[]>(sheet, { header: 1, defval: '' });
-    
-    if (rawMatrix.length === 0) {
-      recordsBySheet[name] = [];
-      return;
-    }
-
-    // Row 1 (index 0) contains the column names
-    const headerRow = rawMatrix[0] as any[];
-    const sheetHeaders: string[] = [];
-
-    // Clean, normalize, and deduplicate header names from Row 1
-    const usedHeaders = new Set<string>();
-    headerRow.forEach((col, colIdx) => {
-      let baseTitle = String(col ?? '').trim();
-      if (!baseTitle) {
-        baseTitle = `Columna_${colIdx + 1}`;
-      }
-      let uniqueTitle = baseTitle;
-      let dupIndex = 2;
-      while (usedHeaders.has(uniqueTitle)) {
-        uniqueTitle = `${baseTitle} (${dupIndex++})`;
-      }
-      usedHeaders.add(uniqueTitle);
-      sheetHeaders.push(uniqueTitle);
-    });
-
-    if (idx === 0) {
-      headers = sheetHeaders;
-    }
-
-    // Convert rows from index 1 onwards into key-value objects
-    const jsonRecords: any[] = [];
-    for (let r = 1; r < rawMatrix.length; r++) {
-      const rowData = rawMatrix[r] as any[];
-      // Skip completely empty rows
-      if (!rowData || rowData.every(cell => cell === '' || cell === null || cell === undefined)) {
-        continue;
-      }
-
-      const rowObj: Record<string, any> = {};
-      sheetHeaders.forEach((colName, cIdx) => {
-        const val = rowData[cIdx];
-        rowObj[colName] = val !== undefined ? val : '';
-      });
-      jsonRecords.push(rowObj);
-    }
+    const { headers: sheetHeaders, records: jsonRecords } = parseRawMatrixToRecords(rawMatrix);
 
     recordsBySheet[name] = jsonRecords;
+
+    if (jsonRecords.length > maxSheetRecords) {
+      maxSheetRecords = jsonRecords.length;
+      headers = sheetHeaders;
+    }
   });
 
   const autoDetectedMapping = detectColumns(headers);

@@ -236,70 +236,34 @@ export interface ParseExcelResult {
   mapping: ColumnMapping;
 }
 
-/**
- * Parse an Excel ArrayBuffer / Uint8Array (.xlsx / .xls / .csv) into structured KpiRecords
- */
-export async function parseExcelBuffer(
-  arrayBuffer: ArrayBuffer | Uint8Array,
-  customMapping?: Partial<ColumnMapping>,
-  sheetName?: string,
-  onProgress?: (progress: number, message: string) => void
-): Promise<ParseExcelResult> {
-  onProgress?.(30, 'Decodificando hojas de cálculo...');
-  const workbook = XLSX.read(arrayBuffer, {
-    type: 'array',
+export function parseCsvTextToRawRows(csvText: string): any[][] {
+  const workbook = XLSX.read(csvText, {
+    type: 'string',
     cellDates: true,
     cellNF: false,
     cellText: false,
   });
-
-  const sheetNames = workbook.SheetNames;
-  
-  // Smart sheet selector: if no sheet is explicitly specified, find the sheet with the most valid KPI data
-  let targetSheet = sheetName || sheetNames[0];
-  if (!sheetName && sheetNames.length > 1) {
-    let bestSheet = sheetNames[0];
-    let bestScore = -1;
-
-    for (const sName of sheetNames) {
-      const ws = workbook.Sheets[sName];
-      if (!ws) continue;
-      const sampleRows: any[] = XLSX.utils.sheet_to_json(ws, {
-        header: 1,
-        defval: '',
-        blankrows: false,
-      });
-
-      if (sampleRows.length > 0) {
-        // Score based on header matching + row count + sheet name
-        const sampleHeaders = (sampleRows[0] || []).map((c: any) => String(c).toUpperCase());
-        let matchCount = 0;
-        if (sName.toUpperCase() === 'BASE' || sName.toUpperCase().includes('BASE')) matchCount += 5;
-        if (sampleHeaders.some((h: string) => h.includes('KPI'))) matchCount += 3;
-        if (sampleHeaders.some((h: string) => h.includes('PERIODO') || h.includes('MES'))) matchCount += 2;
-        if (sampleHeaders.some((h: string) => h.includes('CONCAT') || h.includes('SOCIEDAD'))) matchCount += 2;
-        if (sampleHeaders.some((h: string) => h.includes('AREA') || h.includes('RESPONSABLE'))) matchCount += 2;
-        if (sampleHeaders.some((h: string) => h.includes('CONTRALOR'))) matchCount += 2;
-
-        const score = matchCount * 1000 + Math.min(sampleRows.length, 5000);
-        if (score > bestScore) {
-          bestScore = score;
-          bestSheet = sName;
-        }
-      }
-    }
-    targetSheet = bestSheet;
-  }
-
-  const worksheet = workbook.Sheets[targetSheet];
-
-  onProgress?.(50, `Convirtiendo datos de hoja "${targetSheet}" a formato estructurado...`);
-  const rawRows: any[] = XLSX.utils.sheet_to_json(worksheet, {
+  const firstSheet = workbook.SheetNames[0];
+  if (!firstSheet) return [];
+  const ws = workbook.Sheets[firstSheet];
+  if (!ws) return [];
+  return XLSX.utils.sheet_to_json(ws, {
     header: 1,
     defval: '',
     blankrows: false,
   });
+}
 
+/**
+ * Parse a 2D array of raw rows directly (e.g. from Google Sheets API) into structured KpiRecords
+ */
+export function parseRawRowsToKpiRecords(
+  rawRows: any[][],
+  targetSheet: string = 'Google Sheets',
+  sheetNames: string[] = [targetSheet],
+  customMapping?: Partial<ColumnMapping>,
+  onProgress?: (progress: number, message: string) => void
+): ParseExcelResult {
   if (!rawRows || rawRows.length === 0) {
     throw new Error('La hoja de cálculo está vacía o no contiene datos válidos.');
   }
@@ -329,14 +293,11 @@ export async function parseExcelBuffer(
   const findColIndex = (key: keyof ColumnMapping): number => {
     const targetName = activeMapping[key];
     if (!targetName) return -1;
-    // 1. Direct match
     let idx = headers.findIndex((h) => h === targetName);
     if (idx !== -1) return idx;
-    // 2. Normalized match
     const targetNorm = normalizeHeader(targetName);
     idx = headers.findIndex((h) => normalizeHeader(h) === targetNorm);
     if (idx !== -1) return idx;
-    // 3. Partial match
     idx = headers.findIndex((h) => normalizeHeader(h).includes(targetNorm));
     return idx;
   };
@@ -352,7 +313,6 @@ export async function parseExcelBuffer(
     kpiFinal: findColIndex('kpiFinal'),
   };
 
-  // Explicit Column F (index 5) / CONCATENADO resolver
   let concatColIndex = headers.findIndex((h) => {
     const norm = normalizeHeader(h);
     return norm === 'CONCATENADO' || norm.includes('CONCAT');
@@ -361,10 +321,9 @@ export async function parseExcelBuffer(
     concatColIndex = colIndexMap.sociedad;
   }
   if (concatColIndex === -1 && headers.length > 5) {
-    concatColIndex = 5; // Column F in Excel is index 5
+    concatColIndex = 5;
   }
 
-  // Explicit Column I (index 8) / CONTRALOR resolver
   let contralorColIndex = headers.findIndex((h) => {
     const norm = normalizeHeader(h);
     return norm === 'CONTRALOR' || norm.includes('CONTRALOR');
@@ -373,10 +332,9 @@ export async function parseExcelBuffer(
     contralorColIndex = colIndexMap.responsable;
   }
   if (contralorColIndex === -1 && headers.length > 8) {
-    contralorColIndex = 8; // Column I in Excel is index 8
+    contralorColIndex = 8;
   }
 
-  // Explicit SEGMENTO COMERCIAL resolver
   let segmentoColIndex = headers.findIndex((h) => {
     const norm = normalizeHeader(h);
     return norm === 'SEGMENTO_COMERCIAL' || norm === 'SEGMENTO COMERCIAL' || norm.includes('SEGMENTO');
@@ -385,7 +343,6 @@ export async function parseExcelBuffer(
     segmentoColIndex = colIndexMap.segmentoComercial;
   }
 
-  // Explicit ÁREA RESPONSABLE resolver (determines the rows of the matrix)
   let areaColIndex = headers.findIndex((h) => {
     const norm = normalizeHeader(h);
     return (
@@ -404,7 +361,6 @@ export async function parseExcelBuffer(
     areaColIndex = colIndexMap.areaResponsable;
   }
 
-  // Explicit KPI column resolver (determines columns of the matrix)
   let kpiColIndex = headers.findIndex((h) => {
     const norm = normalizeHeader(h);
     return norm === 'KPI' || norm === 'NOMBRE_KPI' || norm === 'INDICADOR' || norm === 'CONCEPTO';
@@ -413,7 +369,6 @@ export async function parseExcelBuffer(
     kpiColIndex = colIndexMap.kpi;
   }
 
-  // Explicit KPI FINAL / Calificación resolver
   let kpiFinalColIndex = headers.findIndex((h) => {
     const norm = normalizeHeader(h);
     return (
@@ -432,7 +387,6 @@ export async function parseExcelBuffer(
   }
 
   const records: KpiRecord[] = [];
-  const totalDataRows = rawRows.length - (headerRowIndex + 1);
 
   for (let i = headerRowIndex + 1; i < rawRows.length; i++) {
     const row = rawRows[i];
@@ -451,16 +405,15 @@ export async function parseExcelBuffer(
     const getNumberValue = (key: keyof ColumnMapping): number => {
       const idx = colIndexMap[key];
       if (idx !== -1 && row[idx] !== undefined && row[idx] !== null) {
-        let val = row[idx];
+        const val = row[idx];
         if (typeof val === 'number') return isNaN(val) ? 0 : val;
-        let str = String(val).replace(/,/g, '.').replace(/[^0-9.-]/g, '');
-        let num = parseFloat(str);
+        const str = String(val).replace(/,/g, '.').replace(/[^0-9.-]/g, '');
+        const num = parseFloat(str);
         return isNaN(num) ? 0 : num;
       }
       return 0;
     };
 
-    // Extract Area Responsable (Rows of matrix)
     let area = '';
     if (areaColIndex !== -1 && row[areaColIndex] !== undefined && row[areaColIndex] !== null && String(row[areaColIndex]).trim() !== '') {
       area = cleanText(String(row[areaColIndex]));
@@ -471,7 +424,6 @@ export async function parseExcelBuffer(
       area = 'Contraloría Dilisa';
     }
 
-    // Extract KPI (Columns of matrix)
     let kpi = '';
     if (kpiColIndex !== -1 && row[kpiColIndex] !== undefined && row[kpiColIndex] !== null && String(row[kpiColIndex]).trim() !== '') {
       kpi = normalizeKpiName(cleanText(String(row[kpiColIndex])));
@@ -479,33 +431,30 @@ export async function parseExcelBuffer(
       kpi = normalizeKpiName(cleanText(getValue('kpi')) || 'GENERAL');
     }
 
-    // Extract KPI Final numeric value
     let kpiFinal = 0;
     if (kpiFinalColIndex !== -1 && row[kpiFinalColIndex] !== undefined && row[kpiFinalColIndex] !== null) {
-      let rawVal = row[kpiFinalColIndex];
+      const rawVal = row[kpiFinalColIndex];
       if (typeof rawVal === 'number') {
         kpiFinal = isNaN(rawVal) ? 0 : rawVal;
       } else {
-        let str = String(rawVal).replace(/,/g, '.').replace(/[^0-9.-]/g, '');
-        let num = parseFloat(str);
+        const str = String(rawVal).replace(/,/g, '.').replace(/[^0-9.-]/g, '');
+        const num = parseFloat(str);
         kpiFinal = isNaN(num) ? 0 : num;
       }
     } else {
       kpiFinal = getNumberValue('kpiFinal');
     }
 
-    // Para INTEREMPRESAS: asegurar que la columna F (index 5) se tome en cuenta si contiene la calificación numérica
     if (kpi === 'INTEREMPRESAS' && (kpiFinal === 0 || kpiFinal > 4.0)) {
       if (row[5] !== undefined && row[5] !== null && row[5] !== '') {
-        let colFVal = row[5];
-        let num = typeof colFVal === 'number' ? colFVal : parseFloat(String(colFVal).replace(/,/g, '.').replace(/[^0-9.-]/g, ''));
+        const colFVal = row[5];
+        const num = typeof colFVal === 'number' ? colFVal : parseFloat(String(colFVal).replace(/,/g, '.').replace(/[^0-9.-]/g, ''));
         if (!isNaN(num) && num > 0 && num <= 4.0) {
           kpiFinal = num;
         }
       }
     }
 
-    // Extract Sociedad strictly prioritizing Column F / CONCATENADO
     let sociedad = '';
     if (concatColIndex !== -1 && row[concatColIndex] !== undefined && row[concatColIndex] !== null && String(row[concatColIndex]).trim() !== '') {
       sociedad = cleanText(String(row[concatColIndex]));
@@ -515,7 +464,6 @@ export async function parseExcelBuffer(
       sociedad = cleanText(getValue('sociedad')) || 'General';
     }
 
-    // Extract Contralor strictly prioritizing Column I / CONTRALOR
     let contralor = '';
     if (contralorColIndex !== -1 && row[contralorColIndex] !== undefined && row[contralorColIndex] !== null && String(row[contralorColIndex]).trim() !== '') {
       contralor = cleanText(String(row[contralorColIndex]));
@@ -525,7 +473,6 @@ export async function parseExcelBuffer(
       contralor = cleanText(getValue('responsable')) || 'General';
     }
 
-    // Extract Segmento Comercial strictly prioritizing SEGMENTO COMERCIAL
     let segmento = '';
     if (segmentoColIndex !== -1 && row[segmentoColIndex] !== undefined && row[segmentoColIndex] !== null && String(row[segmentoColIndex]).trim() !== '') {
       segmento = cleanText(String(row[segmentoColIndex]));
@@ -556,6 +503,72 @@ export async function parseExcelBuffer(
     totalRows: records.length,
     mapping: activeMapping,
   };
+}
+
+/**
+ * Parse an Excel ArrayBuffer / Uint8Array (.xlsx / .xls / .csv) into structured KpiRecords
+ */
+export async function parseExcelBuffer(
+  arrayBuffer: ArrayBuffer | Uint8Array,
+  customMapping?: Partial<ColumnMapping>,
+  sheetName?: string,
+  onProgress?: (progress: number, message: string) => void
+): Promise<ParseExcelResult> {
+  onProgress?.(30, 'Decodificando hojas de cálculo...');
+  const workbook = XLSX.read(arrayBuffer, {
+    type: 'array',
+    cellDates: true,
+    cellNF: false,
+    cellText: false,
+  });
+
+  const sheetNames = workbook.SheetNames;
+
+  // Smart sheet selector: if no sheet is explicitly specified, find the sheet with the most valid KPI data
+  let targetSheet = sheetName || sheetNames[0];
+  if (!sheetName && sheetNames.length > 1) {
+    let bestSheet = sheetNames[0];
+    let bestScore = -1;
+
+    for (const sName of sheetNames) {
+      const ws = workbook.Sheets[sName];
+      if (!ws) continue;
+      const sampleRows: any[] = XLSX.utils.sheet_to_json(ws, {
+        header: 1,
+        defval: '',
+        blankrows: false,
+      });
+
+      if (sampleRows.length > 0) {
+        const sampleHeaders = (sampleRows[0] || []).map((c: any) => String(c).toUpperCase());
+        let matchCount = 0;
+        if (sName.toUpperCase() === 'BASE' || sName.toUpperCase().includes('BASE')) matchCount += 5;
+        if (sampleHeaders.some((h: string) => h.includes('KPI'))) matchCount += 3;
+        if (sampleHeaders.some((h: string) => h.includes('PERIODO') || h.includes('MES'))) matchCount += 2;
+        if (sampleHeaders.some((h: string) => h.includes('CONCAT') || h.includes('SOCIEDAD'))) matchCount += 2;
+        if (sampleHeaders.some((h: string) => h.includes('AREA') || h.includes('RESPONSABLE'))) matchCount += 2;
+        if (sampleHeaders.some((h: string) => h.includes('CONTRALOR'))) matchCount += 2;
+
+        const score = matchCount * 1000 + Math.min(sampleRows.length, 5000);
+        if (score > bestScore) {
+          bestScore = score;
+          bestSheet = sName;
+        }
+      }
+    }
+    targetSheet = bestSheet;
+  }
+
+  const worksheet = workbook.Sheets[targetSheet];
+
+  onProgress?.(50, `Convirtiendo datos de hoja "${targetSheet}" a formato estructurado...`);
+  const rawRows: any[] = XLSX.utils.sheet_to_json(worksheet, {
+    header: 1,
+    defval: '',
+    blankrows: false,
+  });
+
+  return parseRawRowsToKpiRecords(rawRows, targetSheet, sheetNames, customMapping, onProgress);
 }
 
 /**

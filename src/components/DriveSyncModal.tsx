@@ -81,7 +81,7 @@ export const DriveSyncModal: React.FC<DriveSyncModalProps> = ({
         saveClientId(clientIdInput.trim());
       }
 
-      const { accessToken, userInfo } = await requestGoogleAccessToken(
+      const { accessToken, userInfo, expiresIn } = await requestGoogleAccessToken(
         clientIdInput.trim() || undefined
       );
 
@@ -91,6 +91,7 @@ export const DriveSyncModal: React.FC<DriveSyncModalProps> = ({
       const updated: DriveSyncConfig = {
         ...config,
         accessToken,
+        tokenExpiresAt: Date.now() + (expiresIn || 3599) * 1000,
         googleUser: userInfo,
         googleClientId: clientIdInput.trim(),
         authMethod: 'oauth',

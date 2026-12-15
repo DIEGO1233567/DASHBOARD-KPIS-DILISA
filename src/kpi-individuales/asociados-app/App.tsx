@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { Header } from './components/Header';
 import { AsociadosMetricsCards } from './components/AsociadosMetricsCards';
 import { AsociadosKpiChart } from './components/AsociadosKpiChart';
@@ -28,7 +28,14 @@ import {
   AsociadosAuthRequiredError,
   syncAsociadosFromGoogleSheets,
 } from './utils/googleSheetsSync';
-import { loadDriveConfig, saveDriveConfig } from '../../utils/driveSync';
+import {
+  loadDriveConfig,
+  saveDriveConfig,
+  subscribeDriveAuthChange,
+  ensureValidGoogleToken,
+  isDriveTokenValid,
+  invalidateExpiredGoogleToken,
+} from '../../utils/driveSync';
 import { requestGoogleAccessToken } from '../../utils/googleAuth';
 import {
   Table as TableIcon,
@@ -50,19 +57,32 @@ export default function App() {
   const [driveAuth, setDriveAuth] = useState(() => {
     const cfg = loadDriveConfig();
     return {
-      accessToken: cfg.accessToken || '',
+      accessToken: isDriveTokenValid(cfg) ? cfg.accessToken : '',
       email: cfg.googleUser?.email || null,
     };
   });
+  const recordsCountRef = useRef(0);
+  recordsCountRef.current = records.length;
+  const lastSyncedTokenRef = useRef<string>('');
 
-  const performSync = useCallback(
-    async (explicitToken?: string) => {
-      const tokenToUse = explicitToken !== undefined ? explicitToken : loadDriveConfig().accessToken || '';
-      setIsSyncing(true);
-      setSyncError(null);
+  const performSync = useCallback(async (explicitToken?: string) => {
+    setIsSyncing(true);
+    setSyncError(null);
 
-      try {
-        const result = await syncAsociadosFromGoogleSheets(tokenToUse || undefined);
+    try {
+      let tokenToUse = explicitToken;
+      if (tokenToUse === undefined) {
+        const valid = await ensureValidGoogleToken({ allowInteractive: false });
+        tokenToUse = valid?.accessToken || '';
+      }
+
+      if (tokenToUse) {
+        setDriveAuth((prev) => ({ ...prev, accessToken: tokenToUse || '' }));
+      }
+
+      const runFetch = async (tok?: string) => {
+        const result = await syncAsociadosFromGoogleSheets(tok || undefined);
+        lastSyncedTokenRef.current = tok || '';
         setRecords(result.records);
         setSheetName(result.sheetName);
         setNeedsGoogleAuth(false);
@@ -73,41 +93,83 @@ export default function App() {
             second: '2-digit',
           })
         );
-      } catch (err: any) {
-        if (err instanceof AsociadosAuthRequiredError) {
-          setNeedsGoogleAuth(true);
-          setSyncError(err.message);
-        } else {
-          setSyncError(err?.message || 'Error al sincronizar desde Google Sheets.');
-        }
-      } finally {
-        setIsSyncing(false);
-      }
-    },
-    []
-  );
+      };
 
-  // Al iniciar, sincroniza únicamente desde el Google Sheet configurado (sin datos muestra)
+      try {
+        await runFetch(tokenToUse);
+      } catch (firstErr: any) {
+        if (
+          firstErr instanceof AsociadosAuthRequiredError &&
+          firstErr.reason === 'token_expired'
+        ) {
+          // Intentar renovación silenciosa automática con la cuenta corporativa activa
+          const refreshed = await ensureValidGoogleToken({
+            allowInteractive: false,
+            forceRefresh: true,
+          });
+          if (refreshed?.accessToken) {
+            setDriveAuth({
+              accessToken: refreshed.accessToken,
+              email: refreshed.email,
+            });
+            await runFetch(refreshed.accessToken);
+            return;
+          }
+          invalidateExpiredGoogleToken();
+          setDriveAuth((prev) => ({ ...prev, accessToken: '' }));
+        }
+        throw firstErr;
+      }
+    } catch (err: any) {
+      if (err instanceof AsociadosAuthRequiredError) {
+        setNeedsGoogleAuth(err.reason !== 'permission_denied');
+        setSyncError(err.message);
+      } else {
+        setSyncError(err?.message || 'Error al sincronizar desde Google Sheets.');
+      }
+    } finally {
+      setIsSyncing(false);
+    }
+  }, []);
+
+  // Al iniciar, sincroniza únicamente desde el Google Sheet configurado usando la sesión compartida
   useEffect(() => {
     void performSync();
+  }, [performSync]);
+
+  // Escuchar cambios de sesión desde el Tablero Principal u otras secciones
+  useEffect(() => {
+    return subscribeDriveAuthChange((cfg) => {
+      const validToken = isDriveTokenValid(cfg) ? cfg.accessToken.trim() : '';
+      setDriveAuth({
+        accessToken: validToken,
+        email: cfg.googleUser?.email || null,
+      });
+      if (validToken && (recordsCountRef.current === 0 || validToken !== lastSyncedTokenRef.current)) {
+        void performSync(validToken);
+      }
+    });
   }, [performSync]);
 
   const handleGoogleLoginAndSync = useCallback(async () => {
     setIsSyncing(true);
     setSyncError(null);
     try {
-      const authRes = await requestGoogleAccessToken();
+      const existingCfg = loadDriveConfig();
+      const authRes = await requestGoogleAccessToken(
+        existingCfg.googleClientId || undefined,
+        existingCfg.googleUser?.email || undefined
+      );
       if (authRes.accessToken) {
-        const existingCfg = loadDriveConfig();
         saveDriveConfig({
-          ...existingCfg,
           accessToken: authRes.accessToken,
-          googleUser: authRes.userInfo,
+          tokenExpiresAt: Date.now() + (authRes.expiresIn || 3599) * 1000,
+          googleUser: authRes.userInfo || existingCfg.googleUser,
           authMethod: 'oauth',
         });
         setDriveAuth({
           accessToken: authRes.accessToken,
-          email: authRes.userInfo?.email || null,
+          email: (authRes.userInfo || existingCfg.googleUser)?.email || null,
         });
         await performSync(authRes.accessToken);
       } else {
@@ -241,7 +303,13 @@ export default function App() {
         hasGoogleAuth={Boolean(driveAuth.accessToken)}
         googleUserEmail={driveAuth.email}
         lastSyncTime={lastSyncTime}
-        onSyncSheets={() => void performSync()}
+        onSyncSheets={() => {
+          if (!driveAuth.accessToken) {
+            void handleGoogleLoginAndSync();
+          } else {
+            void performSync();
+          }
+        }}
         onGoogleLogin={() => void handleGoogleLoginAndSync()}
         onExportTable={handleExportTable}
         onExportAllPdf={handleExportAllPdf}
@@ -280,7 +348,7 @@ export default function App() {
               Cargando información en vivo desde Google Sheets...
             </h2>
             <p className="text-xs text-slate-500 max-w-md">
-              Conectando exclusivamente con la hoja vinculada de Asociados. No se cargan datos muestra.
+              Conectando con la hoja de Google Sheets de Asociados...
             </p>
           </div>
         )}
@@ -300,19 +368,21 @@ export default function App() {
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 max-w-lg">
                 {syncError ||
-                  'Esta sección se alimenta exclusivamente de la hoja de Google Sheets vinculada (sin datos muestra ni carga manual de Excel).'}
+                  'Conecta tu cuenta corporativa para cargar los datos desde Google Sheets.'}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-              <button
-                type="button"
-                onClick={() => void handleGoogleLoginAndSync()}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black bg-[#8A185B] hover:bg-[#73124b] text-white shadow-sm transition-colors cursor-pointer"
-              >
-                <LogIn className="w-4 h-4" />
-                <span>Iniciar sesión con Google y Cargar</span>
-              </button>
+              {(!driveAuth.accessToken || needsGoogleAuth) && (
+                <button
+                  type="button"
+                  onClick={() => void handleGoogleLoginAndSync()}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black bg-[#8A185B] hover:bg-[#73124b] text-white shadow-sm transition-colors cursor-pointer"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>Iniciar sesión con Google y Cargar</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -428,7 +498,7 @@ export default function App() {
       <footer className="bg-white border-t border-slate-200 py-4 mt-auto">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
           <p>
-            <strong className="text-[#8A185B] font-serif">Liverpool Asociados (Deudores y Acreedores)</strong> • Sincronizado exclusivamente con Google Sheets
+            <strong className="text-[#8A185B] font-serif">Liverpool Asociados (Deudores y Acreedores)</strong> • Sincronizado con Google Sheets
           </p>
           <div className="flex items-center gap-3 font-semibold">
             {records.length > 0 ? (

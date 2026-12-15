@@ -20,7 +20,16 @@ import { FileUploadModal } from './components/FileUploadModal';
 import { DataGridModal } from './components/DataGridModal';
 import { DriveSyncModal } from './components/DriveSyncModal';
 import { downloadTemplateWorkbook } from './utils/excelParser';
-import { loadDriveConfig, saveDriveConfig, syncFromGoogleDrive, DEFAULT_SHEET_URL } from './utils/driveSync';
+import {
+  loadDriveConfig,
+  saveDriveConfig,
+  syncFromGoogleDrive,
+  DEFAULT_SHEET_URL,
+  subscribeDriveAuthChange,
+  ensureValidGoogleToken,
+  isDriveTokenValid,
+  invalidateExpiredGoogleToken,
+} from './utils/driveSync';
 import { requestGoogleAccessToken } from './utils/googleAuth';
 import { loadRecordsFromStorage, saveRecordsToStorage } from './utils/dataStore';
 import {
@@ -187,6 +196,7 @@ export default function App() {
           ...driveConfig,
           fileUrl: targetUrl,
           accessToken: authRes.accessToken,
+          tokenExpiresAt: Date.now() + (authRes.expiresIn || 3599) * 1000,
           googleUser: authRes.userInfo,
           authMethod: 'oauth',
         };
@@ -240,6 +250,7 @@ export default function App() {
     const updated: DriveSyncConfig = {
       ...driveConfig,
       accessToken: '',
+      tokenExpiresAt: undefined,
       googleUser: null,
       authMethod: 'public',
     };
@@ -270,10 +281,11 @@ export default function App() {
     }
 
     try {
-      const result = await syncFromGoogleDrive(
-        targetUrl,
-        driveConfig.accessToken || undefined
-      );
+      const latestCfg = loadDriveConfig();
+      const validAuth = await ensureValidGoogleToken({ allowInteractive: false });
+      const activeToken = validAuth?.accessToken || latestCfg.accessToken || undefined;
+
+      const result = await syncFromGoogleDrive(targetUrl, activeToken);
 
       const nowStr = new Date().toLocaleTimeString('es-MX', {
         hour: '2-digit',
@@ -282,7 +294,7 @@ export default function App() {
       });
 
       const updated: DriveSyncConfig = {
-        ...driveConfig,
+        ...loadDriveConfig(),
         fileUrl: targetUrl,
         fileName: result.fileName,
         lastSyncTime: nowStr,
@@ -303,27 +315,32 @@ export default function App() {
       setTimeout(() => setSyncToast(null), 5000);
 
       // Reset countdown timer
-      if (driveConfig.autoSyncEnabled && driveConfig.syncIntervalMinutes > 0) {
-        setNextSyncSeconds(driveConfig.syncIntervalMinutes * 60);
+      if (updated.autoSyncEnabled && updated.syncIntervalMinutes > 0) {
+        setNextSyncSeconds(updated.syncIntervalMinutes * 60);
       }
     } catch (err: any) {
       const errMsg = err?.message || 'Error al sincronizar con Google Drive';
       console.warn('Sync result:', errMsg);
 
+      if (errMsg.includes('401') || errMsg.toLowerCase().includes('expir')) {
+        invalidateExpiredGoogleToken();
+      }
+
+      const currentCfg = loadDriveConfig();
       const updated: DriveSyncConfig = {
-        ...driveConfig,
-        lastSyncStatus: driveConfig.accessToken ? 'error' : 'idle',
-        lastSyncError: driveConfig.accessToken ? errMsg : null,
+        ...currentCfg,
+        lastSyncStatus: currentCfg.accessToken ? 'error' : 'idle',
+        lastSyncError: currentCfg.accessToken ? errMsg : null,
       };
       setDriveConfig(updated);
       saveDriveConfig(updated);
 
       if (!isSilentAutoSync) {
         setSyncToast({
-          message: driveConfig.accessToken
+          message: currentCfg.accessToken
             ? `Error al sincronizar: ${errMsg}`
             : 'Para sincronizar esta hoja corporativa en vivo, haz clic en "Iniciar Sesión con Google".',
-          type: driveConfig.accessToken ? 'error' : 'info',
+          type: 'error',
         });
         setTimeout(() => setSyncToast(null), 7000);
       }
@@ -331,6 +348,13 @@ export default function App() {
       setIsDriveSyncing(false);
     }
   }, [driveConfig]);
+
+  // Keep driveConfig in sync whenever another dashboard (Interempresas, Asociados, Modal) updates auth
+  useEffect(() => {
+    return subscribeDriveAuthChange((updatedCfg) => {
+      setDriveConfig(updatedCfg);
+    });
+  }, []);
 
   // Initial load: restore cached data from IndexedDB or fetch live Google Sheets data
   useEffect(() => {
@@ -386,8 +410,16 @@ export default function App() {
           setIsDriveSyncing(false);
         });
     } else if (driveConfig.accessToken && (driveConfig.fileUrl || driveConfig.fileId)) {
-      // If user is authenticated, silently refresh the latest data
-      executeDriveSync(true);
+      // Ensure stored token is still valid or silently refresh it before syncing
+      if (isDriveTokenValid(driveConfig)) {
+        executeDriveSync(true);
+      } else {
+        ensureValidGoogleToken({ allowInteractive: false }).then((valid) => {
+          if (valid?.accessToken) {
+            executeDriveSync(true);
+          }
+        });
+      }
     }
   }, []);
 
