@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import { formatKpiNumber, downloadCriteriosWorkbook } from '../utils/excelParser';
 import { IsrClasificacionGraphic } from './IsrClasificacionGraphic';
-import { InterempresasGraphic } from './InterempresasGraphic';
 import { IvaClasificacionGraphic } from './IvaClasificacionGraphic';
 
 interface EvaluationScale {
@@ -92,9 +91,9 @@ const KPI_CRITERIA_DATA: KpiCriteria[] = [
     maxScore: 3.5,
     objective: 'Garantizar el cumplimiento al 100% en tiempo y forma de las obligaciones patronales (IMSS, SAR e INFONAVIT) y la conciliación total de los registros contables Vs las declaraciones presentadas, manteniendo las variaciones globales dentro del umbral de tolerancia estricto (<0.05% del pago) para minimizar riegos de caracter fiscal y Contable.',
     scales: [
-      { description: 'Conciliado sin diferencias (Diferencia < $1,000 )', score: 3.5, level: 'excelente' },
-      { description: 'Conciliado con diferencias (Diferencias conciliadas < $50,000)', score: 3.0, level: 'bueno' },
-      { description: 'Diferencias no identificadas (Diferencias > $50,000)', score: 2.5, level: 'critico' },
+      { description: 'Conciliado sin diferencias', score: 3.5, level: 'excelente' },
+      { description: 'Conciliado con diferencias', score: 3.0, level: 'bueno' },
+      { description: 'Diferencias no identificadas', score: 2.5, level: 'critico' },
     ],
   },
   {
@@ -104,7 +103,9 @@ const KPI_CRITERIA_DATA: KpiCriteria[] = [
     maxScore: 3.5,
     objective: 'Garantizar la liquidez, transparencia operativa entre filiales mediante la liquidación y conciliación del 100% de las operaciones interempresas dentro del periodo corriente (≤30 días), eliminando saldos mayores a 60 días.',
     scales: [
-      { description: '', score: 3.5, level: 'excelente' },
+      { description: '0-30 días', score: 3.5, level: 'excelente' },
+      { description: '30-60 días', score: 3.0, level: 'excelente' },
+      { description: 'Mayor a 60 días', score: 2.0, level: 'regular' },
     ],
   },
   {
@@ -114,9 +115,9 @@ const KPI_CRITERIA_DATA: KpiCriteria[] = [
     maxScore: 3.5,
     objective: 'Validar la conciliación íntegral de Inventarios y Costo de Ventas entre SAP y BW, logrando la identificación, y soporte del 100% de las partidas en conciliación.',
     scales: [
-      { description: 'Integración de SAP/BW PA conciliadas al 100% (<200 mil)', score: 3.5, level: 'excelente' },
-      { description: 'Integración de SAP <10 mdp/BW <15 mdp de diferencias', score: 2.5, level: 'bueno' },
-      { description: 'Integración de SAP >10 mdp/BW >15 mdp de diferencias', score: 1.5, level: 'critico' },
+      { description: 'Conciliado con Integración de Partidas Pendientes', score: 3.5, level: 'excelente' },
+      { description: 'Conciliado sin Detalle de Partidas en Conciliación', score: 2.0, level: 'regular' },
+      { description: 'No Conciliado y sin Integración de Diferencias', score: 1.0, level: 'critico' },
     ],
   },
   {
@@ -597,16 +598,13 @@ export const CriteriosEvaluacionTab: React.FC<CriteriosEvaluacionTabProps> = ({ 
                           {kpi.id === 'isr' && sIdx === kpi.scales.length - 1 && (
                             <IsrClasificacionGraphic />
                           )}
-                          {kpi.id === 'intercias' && sIdx === kpi.scales.length - 1 && (
-                            <InterempresasGraphic />
-                          )}
                           {kpi.id === 'iva' && sIdx === kpi.scales.length - 1 && (
                             <IvaClasificacionGraphic />
                           )}
                         </td>
 
                         <td className="py-3.5 px-4 text-center align-top pt-4">
-                          {kpi.id === 'intercias' ? null : renderBadge(scale.score, scale.level)}
+                          {renderBadge(scale.score, scale.level)}
                         </td>
                       </tr>
                     );
