@@ -8,8 +8,8 @@ import {
 } from './excelParser';
 
 export const INTEREMPRESAS_SHEET_URL =
-  'https://docs.google.com/spreadsheets/d/1P_zbzyIvifYm900R8WyQr2yzWnkZaa71_xg8r6Fh1Bc/edit?usp=sharing';
-export const INTEREMPRESAS_FILE_ID = '1P_zbzyIvifYm900R8WyQr2yzWnkZaa71_xg8r6Fh1Bc';
+  'https://docs.google.com/spreadsheets/d/1bTtXaVpNUCso-rN4YworaQcAGmOZ_eiZYLSgaSe47xI/edit?usp=sharing';
+export const INTEREMPRESAS_FILE_ID = '1bTtXaVpNUCso-rN4YworaQcAGmOZ_eiZYLSgaSe47xI';
 
 export type SheetsAuthFailureReason = 'missing_auth' | 'token_expired' | 'permission_denied';
 

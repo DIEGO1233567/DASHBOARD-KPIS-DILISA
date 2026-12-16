@@ -290,6 +290,7 @@ export const SAVED_COLUMNS_STORAGE_KEY = 'interco_saved_column_mapping_v4';
 export const LIVERPOOL_STANDARD_MAPPING: ColumnMapping = {
   sociedadCol: 'Sociedad',
   socNombreCol: 'SOC NOMBRE',
+  noSociedadesCol: 'No. Sociedades',
   contralorCol: 'Contralor',
   importeMLCol: 'Importe en moneda local',
   kpiNumCol: 'KPI NUM',
@@ -310,6 +311,11 @@ export function getSavedColumnMapping(): ColumnMapping {
           if (parsed[key] && String(parsed[key]).trim() !== '') {
             merged[key] = parsed[key];
           }
+        }
+        // Asegurar que sociedadCol no apunte accidentalmente a No. Sociedades
+        const socNorm = (merged.sociedadCol || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (socNorm === 'nosociedades' || socNorm === 'numsociedades' || socNorm === 'numerosociedades') {
+          merged.sociedadCol = 'Sociedad';
         }
         // Validar que kpiNumCol sea obligatoriamente KPI NUM / Columna AD y nunca "Valor de..."
         if (!merged.kpiNumCol || merged.kpiNumCol.toLowerCase().includes('valor') || !merged.kpiNumCol.toLowerCase().includes('kpi')) {
@@ -386,29 +392,74 @@ export function detectColumns(headers: string[]): ColumnMapping {
     return '';
   };
 
-  // 1. Sociedad / No. Sociedades (Liverpool default: "Sociedad" / "No. Sociedades")
+  // 1. Sociedad (Liverpool default: "Sociedad"; evitar confundir con "No. Sociedades")
+  const isNoSociedadesHeader = (h: string) => {
+    const n = norm(h);
+    return (
+      n === 'nosociedades' ||
+      n === 'nodesociedades' ||
+      n === 'numsociedades' ||
+      n === 'numerosociedades' ||
+      n === 'cantidaddesociedades'
+    );
+  };
+  const socHeadersOnly = headers.filter(h => !isNoSociedadesHeader(h));
+  const findSocMatch = (preferred: string, candidates: string[]) => {
+    const pNorm = norm(preferred);
+    for (const h of socHeadersOnly) {
+      if (norm(h) === pNorm) return h;
+    }
+    for (const cand of candidates) {
+      const cNorm = norm(cand);
+      for (const h of socHeadersOnly) {
+        if (norm(h) === cNorm) return h;
+      }
+    }
+    for (const cand of candidates) {
+      const cNorm = norm(cand);
+      for (const h of socHeadersOnly) {
+        const hNorm = norm(h);
+        if (hNorm.includes(cNorm) || cNorm.includes(hNorm)) return h;
+      }
+    }
+    return '';
+  };
+
   const sociedadCol =
-    findMatchWithPriority(savedPreferred.sociedadCol || 'Sociedad', [
-      'no. sociedades',
-      'no. sociedad',
-      'no sociedades',
-      'no sociedad',
-      'nosociedades',
-      'nosociedad',
-      'numsociedades',
-      'numsociedad',
-      'n° sociedades',
-      'n° sociedad',
+    findSocMatch(savedPreferred.sociedadCol || 'Sociedad', [
       'sociedad',
+      'no. sociedad',
+      'no sociedad',
+      'nosociedad',
+      'numsociedad',
       'sociedadfi',
       'empresa',
       'company',
       'compania',
       'bukrs'
     ]) ||
-    headers.find(h => norm(h) === 'sociedad' || norm(h).includes('nosociedad')) ||
-    headers[0] ||
+    socHeadersOnly.find(h => norm(h) === 'sociedad' || norm(h) === 'soc') ||
+    socHeadersOnly[0] ||
     'Sociedad';
+
+  // 1a. No. Sociedades (conteo asignado al contralor)
+  const noSociedadesCol =
+    findMatchWithPriority(savedPreferred.noSociedadesCol || 'No. Sociedades', [
+      'no. sociedades',
+      'no sociedades',
+      'n° sociedades',
+      'no. de sociedades',
+      'nosociedades',
+      'nodesociedades',
+      'numsociedades',
+      'num. sociedades',
+      'num sociedades',
+      'numero de sociedades',
+      'numerosociedades',
+      'cantidad de sociedades'
+    ]) ||
+    headers.find(isNoSociedadesHeader) ||
+    '';
 
   // 1b. SOC NOMBRE (Liverpool default: "SOC NOMBRE")
   const socNombreCol =
@@ -655,6 +706,7 @@ export function detectColumns(headers: string[]): ColumnMapping {
   return {
     sociedadCol,
     socNombreCol,
+    noSociedadesCol,
     contralorCol,
     tipoCol,
     importeMLCol,
@@ -1197,6 +1249,28 @@ export function transformRawDataToRecords(
     const finalSociedad = rawSocNombre || rawSociedad;
     const socParts = extractSociedadParts(finalSociedad, rawSociedad !== finalSociedad ? rawSociedad : undefined);
 
+    // Columna No. Sociedades (valor asignado por fila del contralor)
+    let rawNoSociedades = mapping.noSociedadesCol ? getVal(row, mapping.noSociedadesCol) : undefined;
+    if (rawNoSociedades === undefined || rawNoSociedades === null || rawNoSociedades === '') {
+      rawNoSociedades =
+        getVal(row, 'No. Sociedades') ??
+        getVal(row, 'No Sociedades') ??
+        getVal(row, 'N° Sociedades') ??
+        getVal(row, 'No. de Sociedades') ??
+        getVal(row, 'NO. SOCIEDADES') ??
+        getVal(row, 'NO SOCIEDADES') ??
+        getVal(row, 'Num. Sociedades') ??
+        getVal(row, 'Numero de Sociedades') ??
+        getVal(row, 'Número de Sociedades');
+    }
+    let noSociedades: number | undefined = undefined;
+    if (rawNoSociedades !== undefined && rawNoSociedades !== null && String(rawNoSociedades).trim() !== '') {
+      const parsedNoSoc = parseExcelNumber(rawNoSociedades).signedValue;
+      if (!isNaN(parsedNoSoc) && parsedNoSoc > 0) {
+        noSociedades = Math.round(parsedNoSoc);
+      }
+    }
+
     // Read Contralor from Column AE (index 30 de Excel), mapped column, or detected headers
     const colAEVal = row['__col_AE'] !== undefined && row['__col_AE'] !== null && String(row['__col_AE']).trim() !== ''
       ? row['__col_AE']
@@ -1440,6 +1514,7 @@ export function transformRawDataToRecords(
       sociedad: finalSociedad,
       sociedadNumero: socParts.numero || (rawSociedad !== 'Sin Sociedad' ? rawSociedad : undefined),
       socNombre: finalSociedad,
+      noSociedades,
       contralor: rawContralor,
       tipo,
       importeML,
@@ -1763,6 +1838,7 @@ export function computePivotMatrix(records: IntercoRecord[]): PivotRowData[] {
 export function computeContralorSummary(records: IntercoRecord[]): ContralorRowData[] {
   const map = new Map<string, {
     contralor: string;
+    explicitNoSociedades?: number;
     sociedadesSet: Set<string>;
     partidasAcreedor: number;
     importeAcreedor: number;
@@ -1782,6 +1858,7 @@ export function computeContralorSummary(records: IntercoRecord[]): ContralorRowD
     if (!map.has(contralorKey)) {
       map.set(contralorKey, {
         contralor: contralorKey,
+        explicitNoSociedades: undefined,
         sociedadesSet: new Set<string>(),
         partidasAcreedor: 0,
         importeAcreedor: 0,
@@ -1798,6 +1875,10 @@ export function computeContralorSummary(records: IntercoRecord[]): ContralorRowD
     }
 
     const item = map.get(contralorKey)!;
+    // Toma el valor de No. Sociedades de la primera fila encontrada del contralor si está disponible
+    if (item.explicitNoSociedades === undefined && typeof r.noSociedades === 'number' && r.noSociedades > 0) {
+      item.explicitNoSociedades = r.noSociedades;
+    }
     const socName = r.socNombre || r.sociedad;
     if (socName) {
       item.sociedadesSet.add(socName);
@@ -1869,7 +1950,7 @@ export function computeContralorSummary(records: IntercoRecord[]): ContralorRowD
 
     return {
       contralor: item.contralor,
-      sociedadesCount: item.sociedadesSet.size,
+      sociedadesCount: item.explicitNoSociedades ?? item.sociedadesSet.size,
       sociedadesList: Array.from(item.sociedadesSet).sort(),
       partidasAcreedor: item.partidasAcreedor,
       importeAcreedor: item.importeAcreedor,

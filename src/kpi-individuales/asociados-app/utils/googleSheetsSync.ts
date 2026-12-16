@@ -9,8 +9,8 @@ import {
 } from './excelParser';
 
 export const ASOCIADOS_SHEET_URL =
-  'https://docs.google.com/spreadsheets/d/1nerDZf9SBrlorgHmxOG_hosM0Ppy5S_pkEo6JdB73jk/edit?usp=sharing';
-export const ASOCIADOS_FILE_ID = '1nerDZf9SBrlorgHmxOG_hosM0Ppy5S_pkEo6JdB73jk';
+  'https://docs.google.com/spreadsheets/d/11EJkgC2F36SJsxbd8pwAFih_HEVKdtac8hgmG6mDeGg/edit?usp=sharing';
+export const ASOCIADOS_FILE_ID = '11EJkgC2F36SJsxbd8pwAFih_HEVKdtac8hgmG6mDeGg';
 
 export type SheetsAuthFailureReason = 'missing_auth' | 'token_expired' | 'permission_denied';
 

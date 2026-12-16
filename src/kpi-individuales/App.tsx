@@ -10,7 +10,6 @@ import { DataTableDashboard } from './components/DataTableDashboard';
 import { DetailModal } from './components/DetailModal';
 import { CurrencyUnitProvider } from './context/CurrencyUnitContext';
 import { KpiDatabaseProvider } from './context/KpiDatabaseContext';
-import { KpiDatabaseModal } from './components/KpiDatabaseModal';
 import { CheckCircle2, AlertCircle, X } from 'lucide-react';
 
 export default function App() {
@@ -301,7 +300,6 @@ export default function App() {
           </div>
         </div>
       )}
-        <KpiDatabaseModal />
       </div>
     </KpiDatabaseProvider>
     </CurrencyUnitProvider>

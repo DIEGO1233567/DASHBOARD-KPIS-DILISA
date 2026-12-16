@@ -8,8 +8,6 @@ import {
   ArrowUp, 
   ArrowDown, 
   Building2, 
-  ChevronDown, 
-  ChevronRight, 
   RotateCcw,
   Pin,
   Bell,
@@ -25,7 +23,6 @@ import {
   formatCurrencyMatrixExact,
   formatNumber, 
   formatKpi, 
-  getKpiBadgeStyle,
   getKpiCellColor,
   getKpiGlobalHorizontalCellColor,
   exportContralorSimpleToExcel
@@ -148,7 +145,6 @@ export const ContralorButtonsTable: React.FC<ContralorButtonsTableProps> = ({
 
   const [sortField, setSortField] = useState<SortField>('sociedadesCount');
   const [sortAsc, setSortAsc] = useState<boolean>(false);
-  const [expandedContralor, setExpandedContralor] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   // Sync default selections when records change (e.g. file upload or sample load)
@@ -489,8 +485,15 @@ export const ContralorButtonsTable: React.FC<ContralorButtonsTableProps> = ({
       ? Number((allSocKpis.reduce((acc, curr) => acc + curr, 0) / allSocKpis.length).toFixed(1))
       : (sortedData.length > 0 ? Number((sortedData.reduce((acc, curr) => acc + curr.kpiPromTotal, 0) / sortedData.length).toFixed(1)) : 0);
 
+    const hasExplicitNoSoc = filteredRecords.some(
+      r => typeof r.noSociedades === 'number' && r.noSociedades > 0
+    );
+    const totalSociedades = hasExplicitNoSoc
+      ? sortedData.reduce((acc, curr) => acc + curr.sociedadesCount, 0)
+      : uniqueSociedades.size;
+
     return {
-      totalSociedades: uniqueSociedades.size,
+      totalSociedades,
       totalContralores: sortedData.length,
       totalPartidas,
       totalPartidasDeudor,
@@ -501,7 +504,7 @@ export const ContralorButtonsTable: React.FC<ContralorButtonsTableProps> = ({
       totalImporteAcreedor,
       kpiPromTotal
     };
-  }, [sortedData, societyPivotMap]);
+  }, [sortedData, societyPivotMap, filteredRecords]);
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
@@ -857,107 +860,60 @@ export const ContralorButtonsTable: React.FC<ContralorButtonsTableProps> = ({
               </tr>
             ) : (
               sortedData.map((row, idx) => {
-                const isExpanded = expandedContralor === row.contralor;
                 const isEven = idx % 2 === 0;
 
                 return (
-                  <React.Fragment key={row.contralor}>
-                    <tr className={`transition-colors hover:bg-pink-50/60 ${isEven ? 'bg-white' : 'bg-slate-50/40'}`}>
-                      
-                      {/* Columna 1: Contralor */}
-                      <td className="py-3 px-4 border-r border-slate-200/80">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-[#8A185B] to-[#BE185D] text-white flex items-center justify-center font-bold text-xs shadow-2xs shrink-0">
-                            {row.contralor.replace(/^(C\.P\.|Mtra\.|Lic\.|Mtro\.|Ing\.)\s*/i, '').charAt(0)}
-                          </div>
-                          <div>
-                            <span className="font-extrabold text-slate-900 block leading-tight">
-                              {row.contralor}
-                            </span>
-                            <span className="text-[11px] text-slate-400 font-medium">
-                              Responsable Contralor
-                            </span>
-                          </div>
+                  <tr key={row.contralor} className={`transition-colors hover:bg-pink-50/60 ${isEven ? 'bg-white' : 'bg-slate-50/40'}`}>
+                    
+                    {/* Columna 1: Contralor */}
+                    <td className="py-3 px-4 border-r border-slate-200/80">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-[#8A185B] to-[#BE185D] text-white flex items-center justify-center font-bold text-xs shadow-2xs shrink-0">
+                          {row.contralor.replace(/^(C\.P\.|Mtra\.|Lic\.|Mtro\.|Ing\.)\s*/i, '').charAt(0)}
                         </div>
-                      </td>
-
-                      {/* Columna 2: Numero de Sociedades */}
-                      <td className="py-3 px-4 text-center border-r border-slate-200/80">
-                        <button
-                          onClick={() => setExpandedContralor(isExpanded ? null : row.contralor)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-pink-50 text-[#9D174D] border border-pink-200 hover:bg-pink-100 transition-all cursor-pointer shadow-2xs"
-                          title="Click para ver las sociedades que tiene asignadas"
-                        >
-                          <Building2 className="w-3.5 h-3.5 text-[#D80075]" />
-                          <span>{row.sociedadesCount}</span>
-                          {isExpanded ? (
-                            <ChevronDown className="w-3 h-3 text-[#D80075]" />
-                          ) : (
-                            <ChevronRight className="w-3 h-3 text-pink-400" />
-                          )}
-                        </button>
-                      </td>
-
-                      {/* Columna 3: No partidas */}
-                      <td className="py-3 px-4 text-right font-black text-slate-900 font-mono border-r border-slate-200/80">
-                        {formatNumber(row.partidasTotal)}
-                      </td>
-
-                      {/* Columna 4: Importe Total en moneda local (Columna O Neta = Deudor + Acreedor) */}
-                      <td 
-                        className="py-3 px-4 text-right font-mono text-sm border-r border-slate-200/80"
-                        title={`Suma Columna O exacta: ${formatCurrencyMatrixExact(row.importeTotal)} MXN (Deudor: ${formatCurrencyMatrixExact(row.importeDeudor)} | Acreedor: ${formatCurrencyMatrixExact(row.importeAcreedor)})`}
-                      >
-                        <div className={`font-black ${row.importeTotal < 0 ? 'text-red-600' : 'text-slate-900'}`}>
-                          {fmtCurr(row.importeTotal)}
+                        <div>
+                          <span className="font-extrabold text-slate-900 block leading-tight">
+                            {row.contralor}
+                          </span>
+                          <span className="text-[11px] text-slate-400 font-medium">
+                            Responsable Contralor
+                          </span>
                         </div>
-                      </td>
+                      </div>
+                    </td>
 
-                      {/* Columna 5: KPI styled with semáforo palette */}
-                      <td 
-                        className={`py-3 px-4 text-center font-mono font-black text-base ${getKpiCellColor(row.kpiPromTotal)}`}
-                        title={`KPI para ${row.contralor}: ${formatKpi(row.kpiPromTotal)} (Promedio consolidado de sus ${row.sociedadesCount} sociedades)`}
-                      >
-                        {formatKpi(row.kpiPromTotal)}
-                      </td>
+                    {/* Columna 2: Numero de Sociedades */}
+                    <td className="py-3 px-4 text-center border-r border-slate-200/80">
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-pink-50 text-[#9D174D] border border-pink-200 shadow-2xs">
+                        <Building2 className="w-3.5 h-3.5 text-[#D80075]" />
+                        <span>{row.sociedadesCount}</span>
+                      </span>
+                    </td>
 
-                    </tr>
+                    {/* Columna 3: No partidas */}
+                    <td className="py-3 px-4 text-right font-black text-slate-900 font-mono border-r border-slate-200/80">
+                      {formatNumber(row.partidasTotal)}
+                    </td>
 
-                    {/* Desglose de Sociedades si está expandido */}
-                    {isExpanded && (
-                      <tr className="bg-pink-50/40 border-y border-pink-100">
-                        <td colSpan={5} className="py-3 px-6">
-                          <div className="pl-6 space-y-1.5">
-                            <p className="text-xs font-black uppercase text-[#8A185B] tracking-wider">
-                              Sociedades asignadas a {row.contralor} ({row.sociedadesCount}):
-                            </p>
-                            <div className="flex flex-wrap gap-2 pt-1">
-                              {row.sociedadesList.map(soc => {
-                                const kpiVal = societyPivotMap.get(soc);
-                                return (
-                                  <div
-                                    key={soc}
-                                    className="inline-flex items-center gap-2 px-3 py-1.5 bg-white rounded-xl border border-pink-200 text-xs font-bold text-slate-800 shadow-2xs hover:border-pink-300 transition-colors"
-                                  >
-                                    <Building2 className="w-3.5 h-3.5 text-[#D80075] shrink-0" />
-                                    <span>{soc}</span>
-                                    {kpiVal !== undefined && (
-                                      <span 
-                                        className={`px-2 py-0.5 rounded-md font-mono text-[11px] font-black border ${getKpiBadgeStyle(kpiVal)}`}
-                                        title={`KPI Sociedad ${soc}: ${formatKpi(kpiVal)}`}
-                                      >
-                                        KPI: {formatKpi(kpiVal)}
-                                      </span>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </React.Fragment>
+                    {/* Columna 4: Importe Total en moneda local (Columna O Neta = Deudor + Acreedor) */}
+                    <td 
+                      className="py-3 px-4 text-right font-mono text-sm border-r border-slate-200/80"
+                      title={`Suma Columna O exacta: ${formatCurrencyMatrixExact(row.importeTotal)} MXN (Deudor: ${formatCurrencyMatrixExact(row.importeDeudor)} | Acreedor: ${formatCurrencyMatrixExact(row.importeAcreedor)})`}
+                    >
+                      <div className={`font-black ${row.importeTotal < 0 ? 'text-red-600' : 'text-slate-900'}`}>
+                        {fmtCurr(row.importeTotal)}
+                      </div>
+                    </td>
+
+                    {/* Columna 5: KPI styled with semáforo palette */}
+                    <td 
+                      className={`py-3 px-4 text-center font-mono font-black text-base ${getKpiCellColor(row.kpiPromTotal)}`}
+                      title={`KPI para ${row.contralor}: ${formatKpi(row.kpiPromTotal)} (Promedio consolidado de sus ${row.sociedadesCount} sociedades)`}
+                    >
+                      {formatKpi(row.kpiPromTotal)}
+                    </td>
+
+                  </tr>
                 );
               })
             )}

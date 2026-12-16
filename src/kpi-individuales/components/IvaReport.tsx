@@ -31,70 +31,35 @@ import {
   Trash2,
   Download,
   Mail,
-  Database,
+  RefreshCw,
+  LogIn,
+  AlertCircle,
 } from 'lucide-react';
 import { useKpiDatabase } from '../context/KpiDatabaseContext';
 import type { IvaPeriodOverrideData } from '../types/kpiDatabase';
 import { PdfExportButton } from './PdfExportButton';
 import { exportIvaPdf } from '../utils/exportIvaPdf';
 import * as XLSX from 'xlsx';
-import {
-  IVA_DETALLE_CONTRALOR_ROWS,
-  IVA_DETALLE_CONTRALOR_TOTAL,
-  IVA_CONTRALOR_MENSUAL_DATA,
-  IVA_RESUMEN_CONTRALOR_ROWS,
-  IVA_RESUMEN_CONTRALOR_TOTAL,
-  IVA_DETALLE_SOCIEDAD_ROWS,
-  IVA_DETALLE_SOCIEDAD_TOTAL,
-  IVA_DETALLE_SOCIEDAD_ENERO_ROWS,
-  IVA_DETALLE_SOCIEDAD_ENERO_TOTAL,
-  IVA_DETALLE_SOCIEDAD_FEBRERO_ROWS,
-  IVA_DETALLE_SOCIEDAD_FEBRERO_TOTAL,
-  IVA_DETALLE_SOCIEDAD_MARZO_ROWS,
-  IVA_DETALLE_SOCIEDAD_MARZO_TOTAL,
-  IVA_DETALLE_SOCIEDAD_ABRIL_ROWS,
-  IVA_DETALLE_SOCIEDAD_ABRIL_TOTAL,
-  IVA_DETALLE_SOCIEDAD_MAYO_ROWS,
-  IVA_DETALLE_SOCIEDAD_MAYO_TOTAL,
-  IVA_DETALLE_SOCIEDAD_JUNIO_ROWS,
-  IVA_DETALLE_SOCIEDAD_JUNIO_TOTAL,
-  IVA_DETALLE_SOCIEDAD_JULIO_ROWS,
-  IVA_DETALLE_SOCIEDAD_JULIO_TOTAL,
-  IVA_DETALLE_SOCIEDAD_AGOSTO_ROWS,
-  IVA_DETALLE_SOCIEDAD_AGOSTO_TOTAL,
-  IVA_DETALLE_SOCIEDAD_SEPTIEMBRE_ROWS,
-  IVA_DETALLE_SOCIEDAD_SEPTIEMBRE_TOTAL,
-  IVA_DETALLE_SOCIEDAD_ACUMULADO_ROWS,
-  IVA_DETALLE_SOCIEDAD_ACUMULADO_TOTAL,
-  IVA_MOVIMIENTOS_CONTRALOR_ROWS,
-  IVA_MOVIMIENTOS_CONTRALOR_TOTAL,
-  IVA_MOVIMIENTOS_SOCIEDAD_ROWS,
-  IVA_MOVIMIENTOS_SOCIEDAD_TOTAL,
+import type {
   IvaResumenContralorRow,
   IvaDetalleSociedadRow,
   IvaMovimientosContralorRow,
   IvaMovimientosSociedadRow,
 } from '../data/ivaData';
 import {
-  IVA_MOVIMIENTOS_SOCIEDAD_ENERO_ROWS,
-  IVA_MOVIMIENTOS_SOCIEDAD_ENERO_TOTAL,
-  IVA_MOVIMIENTOS_SOCIEDAD_FEBRERO_ROWS,
-  IVA_MOVIMIENTOS_SOCIEDAD_FEBRERO_TOTAL,
-  IVA_MOVIMIENTOS_SOCIEDAD_MARZO_ROWS,
-  IVA_MOVIMIENTOS_SOCIEDAD_MARZO_TOTAL,
-  IVA_MOVIMIENTOS_SOCIEDAD_ABRIL_ROWS,
-  IVA_MOVIMIENTOS_SOCIEDAD_ABRIL_TOTAL,
-  IVA_MOVIMIENTOS_SOCIEDAD_MAYO_ROWS,
-  IVA_MOVIMIENTOS_SOCIEDAD_MAYO_TOTAL,
-  IVA_MOVIMIENTOS_SOCIEDAD_JUNIO_ROWS,
-  IVA_MOVIMIENTOS_SOCIEDAD_JUNIO_TOTAL,
-  IVA_MOVIMIENTOS_SOCIEDAD_JULIO_ROWS,
-  IVA_MOVIMIENTOS_SOCIEDAD_JULIO_TOTAL,
-  IVA_MOVIMIENTOS_SOCIEDAD_AGOSTO_ROWS,
-  IVA_MOVIMIENTOS_SOCIEDAD_AGOSTO_TOTAL,
-  IVA_MOVIMIENTOS_SOCIEDAD_SEPTIEMBRE_ROWS,
-  IVA_MOVIMIENTOS_SOCIEDAD_SEPTIEMBRE_TOTAL,
-} from '../data/ivaMovimientosMeses';
+  persistKpiPeriods,
+  syncKpiFromGoogleSheets,
+  KpiSheetsAuthRequiredError,
+} from '../utils/ivaIsrSheetsSync';
+import {
+  ensureValidGoogleToken,
+  invalidateExpiredGoogleToken,
+  isDriveTokenValid,
+  loadDriveConfig,
+  saveDriveConfig,
+  subscribeDriveAuthChange,
+} from '../../utils/driveSync';
+import { requestGoogleAccessToken } from '../../utils/googleAuth';
 import { useCurrencyUnit } from '../context/CurrencyUnitContext';
 import { CurrencyUnitToggle } from './CurrencyUnitToggle';
 import { CurrencyUnit } from '../utils/currencyFormatters';
@@ -164,6 +129,7 @@ interface IvaReportProps {
   className?: string;
   rubroNumero?: number;
   totalRubros?: number;
+  onVolver?: () => void;
 }
 
 type IvaTableroViewMode = 'all' | 'c1' | 'c2' | 'c3';
@@ -227,13 +193,110 @@ export const IvaReport: React.FC<IvaReportProps> = ({
   className = '',
   rubroNumero = 5,
   totalRubros = 12,
+  onVolver,
 }) => {
   const { unit } = useCurrencyUnit();
-  const { dbState, openUploadModal } = useKpiDatabase();
+  const { dbState } = useKpiDatabase();
   const ivaDbPeriods = useMemo(
     () => (dbState.kpis['rubro-iva']?.periods || {}) as Record<string, IvaPeriodOverrideData>,
     [dbState.kpis]
   );
+  const hasIvaData = Object.keys(ivaDbPeriods).length > 0;
+  const hasIvaDataRef = useRef(false);
+  hasIvaDataRef.current = hasIvaData;
+
+  const [isSyncingSheets, setIsSyncingSheets] = useState(false);
+  const [sheetsSyncError, setSheetsSyncError] = useState<string | null>(null);
+  const [needsGoogleAuth, setNeedsGoogleAuth] = useState(false);
+  const lastSyncedTokenRef = useRef<string>('');
+
+  const performIvaSheetsSync = React.useCallback(async (explicitToken?: string) => {
+    setIsSyncingSheets(true);
+    setSheetsSyncError(null);
+    try {
+      let tokenToUse = explicitToken;
+      let userEmail = loadDriveConfig().googleUser?.email || 'Google Sheets';
+      if (tokenToUse === undefined) {
+        const valid = await ensureValidGoogleToken({ allowInteractive: false });
+        tokenToUse = valid?.accessToken || '';
+        if (valid?.email) userEmail = valid.email;
+      }
+
+      const runFetch = async (tok?: string) => {
+        const res = await syncKpiFromGoogleSheets('rubro-iva', tok || undefined, userEmail);
+        lastSyncedTokenRef.current = tok || '';
+        await persistKpiPeriods('rubro-iva', res.periodsMap);
+        setNeedsGoogleAuth(false);
+      };
+
+      try {
+        await runFetch(tokenToUse);
+      } catch (firstErr: unknown) {
+        if (
+          firstErr instanceof KpiSheetsAuthRequiredError &&
+          firstErr.reason === 'token_expired'
+        ) {
+          invalidateExpiredGoogleToken();
+        }
+        throw firstErr;
+      }
+    } catch (err: unknown) {
+      if (err instanceof KpiSheetsAuthRequiredError) {
+        setNeedsGoogleAuth(err.reason !== 'permission_denied');
+        setSheetsSyncError(err.message);
+      } else {
+        setSheetsSyncError(
+          err instanceof Error ? err.message : 'No se pudo cargar la hoja de IVA desde Google Sheets.'
+        );
+      }
+    } finally {
+      setIsSyncingSheets(false);
+    }
+  }, []);
+
+  const handleGoogleLoginAndSync = React.useCallback(async () => {
+    setIsSyncingSheets(true);
+    setSheetsSyncError(null);
+    try {
+      const cfg = loadDriveConfig();
+      const authRes = await requestGoogleAccessToken(
+        cfg.googleClientId || undefined,
+        cfg.googleUser?.email || undefined
+      );
+      if (authRes.accessToken) {
+        saveDriveConfig({
+          accessToken: authRes.accessToken,
+          tokenExpiresAt: Date.now() + (authRes.expiresIn || 3599) * 1000,
+          googleUser: authRes.userInfo || cfg.googleUser,
+          authMethod: 'oauth',
+        });
+        await performIvaSheetsSync(authRes.accessToken);
+      } else {
+        setIsSyncingSheets(false);
+      }
+    } catch (err: unknown) {
+      setIsSyncingSheets(false);
+      const msg = err instanceof Error ? err.message : String(err || '');
+      if (msg !== 'POPUP_CLOSED') {
+        setSheetsSyncError(msg || 'No se pudo autenticar con Google.');
+      }
+    }
+  }, [performIvaSheetsSync]);
+
+  useEffect(() => {
+    if (!hasIvaDataRef.current) {
+      void performIvaSheetsSync();
+    }
+  }, [performIvaSheetsSync]);
+
+  useEffect(() => {
+    return subscribeDriveAuthChange((cfg) => {
+      const validToken = isDriveTokenValid(cfg) ? cfg.accessToken.trim() : '';
+      if (validToken && (!hasIvaDataRef.current || validToken !== lastSyncedTokenRef.current)) {
+        void performIvaSheetsSync(validToken);
+      }
+    });
+  }, [performIvaSheetsSync]);
 
   // Formateador dinámico conectado a la unidad de medida (Miles o Pesos exactos)
   const formatCurrency = (val: number, showDashForZero: boolean = false): string => {
@@ -311,7 +374,7 @@ export const IvaReport: React.FC<IvaReportProps> = ({
     } catch (e) {
       console.error(e);
     }
-    return DEFAULT_JUSTIFICACIONES_IVA;
+    return {};
   });
 
   const [selectedContralorForJustificacion, setSelectedContralorForJustificacion] = useState<{
@@ -630,6 +693,11 @@ export const IvaReport: React.FC<IvaReportProps> = ({
   }, []);
 
   const handleScrollToTop = () => {
+    if (onVolver) {
+      onVolver();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     const el = document.getElementById('reporte-indice-general');
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -674,8 +742,8 @@ export const IvaReport: React.FC<IvaReportProps> = ({
         label: m.label,
         short: m.short,
         trimestre: m.trimestre,
-        disabled: m.staticDisabled && !hasDb,
-        subtitle: hasDb ? 'Actualizado desde BD' : m.staticDisabled ? 'Sin información disponible' : '',
+        disabled: !hasDb,
+        subtitle: hasDb ? 'Actualizado desde Google Sheets' : 'Sin datos en hoja',
       };
     });
   }, [ivaDbPeriods]);
@@ -683,12 +751,12 @@ export const IvaReport: React.FC<IvaReportProps> = ({
   const activeAcumuladoRangeLabel = useMemo(() => {
     const dbMonthIds = mesesList.filter((m) => Boolean(ivaDbPeriods[m.id]));
     if (dbMonthIds.length >= 2) {
-      return `${dbMonthIds[0].label} - ${dbMonthIds[dbMonthIds.length - 1].label} 2026 (BD)`;
+      return `${dbMonthIds[0].label} - ${dbMonthIds[dbMonthIds.length - 1].label} 2026 (Google Sheets)`;
     }
     if (ivaDbPeriods['acumulado']) {
-      return 'Acumulado actualizado desde BD';
+      return 'Acumulado actualizado desde Google Sheets';
     }
-    return 'Enero - Septiembre 2026';
+    return 'Sin datos sincronizados';
   }, [mesesList, ivaDbPeriods]);
 
   const periodosList = mesesList;
@@ -699,7 +767,7 @@ export const IvaReport: React.FC<IvaReportProps> = ({
     { id: '2026', label: '2026 (Ejercicio en Curso)', short: '2026' },
   ], []);
 
-  // Bases activas (BD si existe, sino oficial) para poblar dropdowns de Contralor / Sociedad / Razón Social
+  // Bases activas exclusivamente desde Google Sheets para poblar dropdowns
   const baseContralorRowsForLists = useMemo(() => {
     if (ivaDbPeriods[activeIvaPeriodKey]?.contralorRows?.length) {
       return ivaDbPeriods[activeIvaPeriodKey].contralorRows!;
@@ -707,7 +775,7 @@ export const IvaReport: React.FC<IvaReportProps> = ({
     if (ivaDbPeriods['acumulado']?.contralorRows?.length) {
       return ivaDbPeriods['acumulado'].contralorRows!;
     }
-    return IVA_DETALLE_CONTRALOR_ROWS;
+    return [];
   }, [ivaDbPeriods, activeIvaPeriodKey]);
 
   const baseSociedadRowsForLists = useMemo(() => {
@@ -717,7 +785,7 @@ export const IvaReport: React.FC<IvaReportProps> = ({
     if (ivaDbPeriods['acumulado']?.sociedadRows?.length) {
       return ivaDbPeriods['acumulado'].sociedadRows!;
     }
-    return IVA_DETALLE_SOCIEDAD_ROWS;
+    return [];
   }, [ivaDbPeriods, activeIvaPeriodKey]);
 
   const baseMovRowsForLists = useMemo(() => {
@@ -727,7 +795,7 @@ export const IvaReport: React.FC<IvaReportProps> = ({
     if (ivaDbPeriods['acumulado']?.movimientosRows?.length) {
       return ivaDbPeriods['acumulado'].movimientosRows!;
     }
-    return IVA_MOVIMIENTOS_SOCIEDAD_ROWS;
+    return [];
   }, [ivaDbPeriods, activeIvaPeriodKey]);
 
   // Listas para dropdowns de Contralor y Sociedad
@@ -1257,6 +1325,17 @@ export const IvaReport: React.FC<IvaReportProps> = ({
       };
     }
 
+    const emptyContralorTotal: IvaResumenContralorRow = {
+      contralor: 'TOTAL',
+      periodo: 'Sin datos',
+      noSociedades: 0,
+      cuenta22000011: 0,
+      declaracionMensual: 0,
+      movimientosConciliacion: 0,
+      diferenciaReal: 0,
+      kpi: 0,
+    };
+
     const getMonthContralorEntry = (mKey: string): { rows: IvaResumenContralorRow[]; total: IvaResumenContralorRow } | undefined => {
       const dbEntry = ivaDbPeriods[mKey];
       if (dbEntry?.contralorRows?.length) {
@@ -1273,7 +1352,7 @@ export const IvaReport: React.FC<IvaReportProps> = ({
         };
         return { rows, total };
       }
-      return IVA_CONTRALOR_MENSUAL_DATA[mKey];
+      return undefined;
     };
 
     const getAcumuladoEntry = (): { rows: IvaResumenContralorRow[]; total: IvaResumenContralorRow } => {
@@ -1292,25 +1371,23 @@ export const IvaReport: React.FC<IvaReportProps> = ({
         };
         return { rows, total };
       }
-      return { rows: IVA_DETALLE_CONTRALOR_ROWS, total: IVA_DETALLE_CONTRALOR_TOTAL };
+      return { rows: [], total: emptyContralorTotal };
     };
 
-    // Si no hay filtro o está seleccionado 'all' o 'todos', usar acumulado (BD si existe, sino oficial)
     if (selectedTrimestres.includes('all') || selectedTrimestres.includes('todos') || selectedTrimestres.length === 0) {
       const acum = getAcumuladoEntry();
       return {
         c1SourceRows: acum.rows,
         c1SourceTotal: acum.total,
-        c1PeriodLabel: 'Información por todos los meses (Acumulado)',
+        c1PeriodLabel: acum.rows.length > 0 ? 'Información por todos los meses (Acumulado)' : 'Sin datos sincronizados',
       };
     }
 
-    // Identificar meses válidos seleccionados (incluyendo meses cargados en BD como Octubre/Noviembre/Diciembre)
     const activeMonths: string[] = [];
     selectedTrimestres.forEach((t) => {
       const lower = t.toLowerCase();
       if (lower === 'all' || lower === 'todos') {
-        // Ignorar aquí ya que se maneja arriba
+        // handled above
       } else if (getMonthContralorEntry(lower)) {
         if (!activeMonths.includes(lower)) activeMonths.push(lower);
       } else if (lower === 'q1') {
@@ -1337,11 +1414,10 @@ export const IvaReport: React.FC<IvaReportProps> = ({
       return {
         c1SourceRows: acum.rows,
         c1SourceTotal: acum.total,
-        c1PeriodLabel: 'Información por todos los meses (Acumulado)',
+        c1PeriodLabel: acum.rows.length > 0 ? 'Información por todos los meses (Acumulado)' : 'Sin datos sincronizados',
       };
     }
 
-    // Caso de un solo mes seleccionado
     if (activeMonths.length === 1) {
       const monthKey = activeMonths[0];
       const monthData = getMonthContralorEntry(monthKey);
@@ -1355,7 +1431,6 @@ export const IvaReport: React.FC<IvaReportProps> = ({
       }
     }
 
-    // Caso de múltiples meses seleccionados: consolidar y agregar
     const contralorMap = new Map<string, IvaResumenContralorRow & { _kpiSum: number; _kpiCnt: number }>();
     let totalSoc = 0;
     let totalCta = 0;
@@ -1411,14 +1486,14 @@ export const IvaReport: React.FC<IvaReportProps> = ({
     const aggregatedRows: IvaResumenContralorRow[] = Array.from(contralorMap.values()).map(
       ({ _kpiSum: _s, _kpiCnt: _c, ...rest }) => rest
     );
-    const avgKpi = kpiCount > 0 ? Number((kpiSum / kpiCount).toFixed(1)) : 2.7;
+    const avgKpi = kpiCount > 0 ? Number((kpiSum / kpiCount).toFixed(1)) : 0;
 
     return {
       c1SourceRows: aggregatedRows,
       c1SourceTotal: {
         contralor: 'TOTAL',
         periodo: activeMonths.map((x) => x.charAt(0).toUpperCase() + x.slice(1, 3)).join('+'),
-        noSociedades: totalSoc || 47,
+        noSociedades: totalSoc,
         cuenta22000011: totalCta,
         declaracionMensual: totalDec,
         movimientosConciliacion: totalMov,
@@ -1591,23 +1666,11 @@ export const IvaReport: React.FC<IvaReportProps> = ({
   // DATOS Y ORDENAMIENTO CUADRO 2: Detalle por Sociedad / Razón Social (BD IVA + Oficial)
   // ===========================================================================
   const displayedC2Rows = useMemo(() => {
-    let list: IvaDetalleSociedadRow[];
+    let list: IvaDetalleSociedadRow[] = [];
 
     if (ivaDbUnified) {
       list = ivaDbUnified.c2Rows.map((r) => ({ ...r }));
     } else {
-      const staticSociedadByMonth: Record<string, IvaDetalleSociedadRow[]> = {
-        enero: IVA_DETALLE_SOCIEDAD_ENERO_ROWS,
-        febrero: IVA_DETALLE_SOCIEDAD_FEBRERO_ROWS,
-        marzo: IVA_DETALLE_SOCIEDAD_MARZO_ROWS,
-        abril: IVA_DETALLE_SOCIEDAD_ABRIL_ROWS,
-        mayo: IVA_DETALLE_SOCIEDAD_MAYO_ROWS,
-        junio: IVA_DETALLE_SOCIEDAD_JUNIO_ROWS,
-        julio: IVA_DETALLE_SOCIEDAD_JULIO_ROWS,
-        agosto: IVA_DETALLE_SOCIEDAD_AGOSTO_ROWS,
-        septiembre: IVA_DETALLE_SOCIEDAD_SEPTIEMBRE_ROWS,
-      };
-
       const singleMonthKey =
         selectedTrimestres.length === 1 && !['all', 'todos', 'q1', 'q2', 'q3', 'q4'].includes(selectedTrimestres[0].toLowerCase())
           ? selectedTrimestres[0].toLowerCase()
@@ -1616,21 +1679,12 @@ export const IvaReport: React.FC<IvaReportProps> = ({
       if (singleMonthKey) {
         if (ivaDbPeriods[singleMonthKey]?.sociedadRows?.length) {
           list = ivaDbPeriods[singleMonthKey].sociedadRows!.map((r) => ({ ...r }));
-        } else if (staticSociedadByMonth[singleMonthKey]) {
-          list = staticSociedadByMonth[singleMonthKey].map((r) => ({ ...r }));
-        } else {
-          list = [];
         }
-      } else if (selectedTrimestre === 'all') {
-        const acumSource = ivaDbPeriods['acumulado']?.sociedadRows?.length
-          ? ivaDbPeriods['acumulado'].sociedadRows!
-          : IVA_DETALLE_SOCIEDAD_ACUMULADO_ROWS;
-        list = acumSource.map((r) => ({
+      } else if (selectedTrimestre === 'all' && ivaDbPeriods['acumulado']?.sociedadRows?.length) {
+        list = ivaDbPeriods['acumulado'].sociedadRows!.map((r) => ({
           ...r,
           estatus: r.estatus || '',
         }));
-      } else {
-        list = IVA_DETALLE_SOCIEDAD_ROWS.filter((r) => r.periodo === selectedTrimestre).map((r) => ({ ...r }));
       }
 
       if (selectedContralores.length > 0 && !selectedContralores.includes('all')) {
@@ -1676,65 +1730,17 @@ export const IvaReport: React.FC<IvaReportProps> = ({
       selectedSociedadIds.length === 0 &&
       !sociedadSearch.trim();
 
-    const staticTotalByMonth: Record<string, IvaDetalleSociedadRow> = {
-      enero: IVA_DETALLE_SOCIEDAD_ENERO_TOTAL,
-      febrero: IVA_DETALLE_SOCIEDAD_FEBRERO_TOTAL,
-      marzo: IVA_DETALLE_SOCIEDAD_MARZO_TOTAL,
-      abril: IVA_DETALLE_SOCIEDAD_ABRIL_TOTAL,
-      mayo: IVA_DETALLE_SOCIEDAD_MAYO_TOTAL,
-      junio: IVA_DETALLE_SOCIEDAD_JUNIO_TOTAL,
-      julio: IVA_DETALLE_SOCIEDAD_JULIO_TOTAL,
-      agosto: IVA_DETALLE_SOCIEDAD_AGOSTO_TOTAL,
-      septiembre: IVA_DETALLE_SOCIEDAD_SEPTIEMBRE_TOTAL,
-    };
-
     const singleMonthKey =
       selectedTrimestres.length === 1 && !['all', 'todos', 'q1', 'q2', 'q3', 'q4'].includes(selectedTrimestres[0].toLowerCase())
         ? selectedTrimestres[0].toLowerCase()
         : null;
 
     if (isUnfiltered) {
-      if (singleMonthKey) {
-        if (ivaDbPeriods[singleMonthKey]?.sociedadTotal) {
-          return ivaDbPeriods[singleMonthKey].sociedadTotal!;
-        }
-        if (staticTotalByMonth[singleMonthKey]) {
-          return staticTotalByMonth[singleMonthKey];
-        }
+      if (singleMonthKey && ivaDbPeriods[singleMonthKey]?.sociedadTotal) {
+        return ivaDbPeriods[singleMonthKey].sociedadTotal!;
       }
-      if (selectedTrimestre === 'Q1') {
-        return {
-          id: 'soc-total',
-          sociedad: 'Total',
-          razonSocial: '',
-          periodo: 'Q1',
-          cuenta22000011: -872606004,
-          declaracionMensual: -814274663,
-          movimientosConciliacion: -10416002,
-          diferenciaReal: -68747343,
-          kpi: 2.3,
-          estatus: 'TOTAL',
-        };
-      }
-      if (selectedTrimestre === 'Q2') {
-        return {
-          id: 'soc-total',
-          sociedad: 'TOTAL',
-          razonSocial: '',
-          periodo: 'Q2',
-          cuenta22000011: -1725815961,
-          declaracionMensual: -1674355531,
-          movimientosConciliacion: -174748221,
-          diferenciaReal: -235311675,
-          kpi: 2.8,
-          estatus: 'TOTAL',
-        };
-      }
-      if (selectedTrimestre === 'all') {
-        if (ivaDbPeriods['acumulado']?.sociedadTotal) {
-          return ivaDbPeriods['acumulado'].sociedadTotal!;
-        }
-        return IVA_DETALLE_SOCIEDAD_ACUMULADO_TOTAL;
+      if (selectedTrimestre === 'all' && ivaDbPeriods['acumulado']?.sociedadTotal) {
+        return ivaDbPeriods['acumulado'].sociedadTotal!;
       }
     }
 
@@ -1749,7 +1755,7 @@ export const IvaReport: React.FC<IvaReportProps> = ({
       diferenciaReal: displayedC2Rows.reduce((acc, r) => acc + r.diferenciaReal, 0),
       kpi: displayedC2Rows.length > 0
         ? Number((displayedC2Rows.reduce((acc, r) => acc + r.kpi, 0) / displayedC2Rows.length).toFixed(1))
-        : 2.6,
+        : 0,
       estatus: 'TOTAL',
     };
   }, [ivaDbUnified, ivaDbPeriods, displayedC2Rows, selectedTrimestre, selectedTrimestres, selectedContralores, selectedSociedadIds, sociedadSearch]);
@@ -1785,62 +1791,64 @@ export const IvaReport: React.FC<IvaReportProps> = ({
   // DATOS Y ORDENAMIENTO CUADRO 3: Movimientos en Conciliación por Contralor
   // ===========================================================================
   const displayedC3Rows = useMemo(() => {
-    let list: IvaMovimientosContralorRow[];
+    let list: IvaMovimientosContralorRow[] = [];
 
-    if (selectedTrimestre === 'all') {
-      // Suma consolidada Q1 + Q2 por contralor
-      const grouped = new Map<string, IvaMovimientosContralorRow>();
-      IVA_MOVIMIENTOS_CONTRALOR_ROWS.forEach((r) => {
-        const existing = grouped.get(r.contralor);
-        if (!existing) {
-          grouped.set(r.contralor, {
-            contralor: r.contralor,
-            periodo: 'Q1 + Q2',
-            noSociedades: r.noSociedades,
-            ivaImportaciones: r.ivaImportaciones,
-            ivaRedencionMonederos: r.ivaRedencionMonederos,
-            saldoAFavor: r.saldoAFavor,
-            movimientosConciliacion: r.movimientosConciliacion,
-            diferenciaReal: r.diferenciaReal,
-            kpi: r.kpi,
-          });
-        } else {
-          existing.ivaImportaciones += r.ivaImportaciones;
-          existing.ivaRedencionMonederos += r.ivaRedencionMonederos;
-          existing.saldoAFavor += r.saldoAFavor;
-          existing.movimientosConciliacion += r.movimientosConciliacion;
-          existing.diferenciaReal += r.diferenciaReal;
-          existing.noSociedades = Math.max(existing.noSociedades, r.noSociedades);
-          existing.kpi = Number(((existing.kpi + r.kpi) / 2).toFixed(1));
-        }
+    if (ivaDbUnified) {
+      const socCountByContralor = new Map<string, number>();
+      ivaDbUnified.c1Rows.forEach((r) => {
+        socCountByContralor.set(r.contralor, r.noSociedades);
       });
-      list = Array.from(grouped.values());
-    } else {
-      list = IVA_MOVIMIENTOS_CONTRALOR_ROWS.filter((r) => r.periodo === selectedTrimestre).map((r) => ({ ...r }));
+
+      const grouped = new Map<
+        string,
+        {
+          socSet: Set<string>;
+          ivaImportaciones: number;
+          ivaRedencionMonederos: number;
+          saldoAFavor: number;
+          movimientosConciliacion: number;
+          diferenciaReal: number;
+          kpiSum: number;
+          kpiCnt: number;
+        }
+      >();
+
+      ivaDbUnified.c4Rows.forEach((r) => {
+        const key = (r.contralor || 'Sin Contralor').trim();
+        const cur = grouped.get(key) || {
+          socSet: new Set<string>(),
+          ivaImportaciones: 0,
+          ivaRedencionMonederos: 0,
+          saldoAFavor: 0,
+          movimientosConciliacion: 0,
+          diferenciaReal: 0,
+          kpiSum: 0,
+          kpiCnt: 0,
+        };
+        if (r.sociedad) cur.socSet.add(r.sociedad);
+        cur.ivaImportaciones += r.ivaImportaciones;
+        cur.ivaRedencionMonederos += r.ivaRedencionMonederos;
+        cur.saldoAFavor += r.saldoAFavor;
+        cur.movimientosConciliacion += r.movimientosConciliacion;
+        cur.diferenciaReal += r.diferenciaReal;
+        cur.kpiSum += r.kpi;
+        cur.kpiCnt += 1;
+        grouped.set(key, cur);
+      });
+
+      list = Array.from(grouped.entries()).map(([contralor, agg]) => ({
+        contralor,
+        periodo: ivaDbUnified.periodLabel,
+        noSociedades: socCountByContralor.get(contralor) || agg.socSet.size || agg.kpiCnt,
+        ivaImportaciones: agg.ivaImportaciones,
+        ivaRedencionMonederos: agg.ivaRedencionMonederos,
+        saldoAFavor: agg.saldoAFavor,
+        movimientosConciliacion: agg.movimientosConciliacion,
+        diferenciaReal: agg.diferenciaReal,
+        kpi: agg.kpiCnt > 0 ? Number((agg.kpiSum / agg.kpiCnt).toFixed(1)) : 0,
+      }));
     }
 
-    if (selectedContralores.length > 0 && !selectedContralores.includes('all')) {
-      list = list.filter((r) => selectedContralores.includes(r.contralor));
-    }
-    // Filtro por Sociedad (filtra y proyecta al contralor correspondiente)
-    if (selectedSociedadIds.length > 0) {
-      const activeContralores = new Set<string>();
-      IVA_MOVIMIENTOS_SOCIEDAD_ROWS.forEach((s) => {
-        if (selectedSociedadIds.includes(s.sociedad) && s.contralor) {
-          activeContralores.add(s.contralor);
-        }
-      });
-      IVA_DETALLE_SOCIEDAD_ROWS.forEach((s) => {
-        if (selectedSociedadIds.includes(s.sociedad) && s.contralor) {
-          activeContralores.add(s.contralor);
-        }
-      });
-      if (activeContralores.size > 0) {
-        list = list.filter((r) => activeContralores.has(r.contralor));
-      }
-    }
-
-    // Filtro local de búsqueda de contralor
     if (contralorSearch.trim()) {
       const q = contralorSearch.toLowerCase();
       list = list.filter((r) => r.contralor.toLowerCase().includes(q));
@@ -1860,7 +1868,7 @@ export const IvaReport: React.FC<IvaReportProps> = ({
       });
     }
     return list;
-  }, [selectedContralores, selectedSociedadIds, selectedTrimestre, contralorSearch, sortFieldC3, sortDirectionC3]);
+  }, [ivaDbUnified, contralorSearch, sortFieldC3, sortDirectionC3]);
 
   const totalC3 = useMemo(() => {
     const totalSociedades = displayedC3Rows.reduce((acc, r) => acc + r.noSociedades, 0);
@@ -1868,7 +1876,7 @@ export const IvaReport: React.FC<IvaReportProps> = ({
     return {
       contralor: 'Total',
       periodo: selectedTrimestre !== 'all' ? selectedTrimestre : '',
-      noSociedades: totalSociedades || (selectedContralores.length === 0 || selectedContralores.includes('all') ? 50 : 0),
+      noSociedades: totalSociedades,
       ivaImportaciones: displayedC3Rows.reduce((acc, r) => acc + r.ivaImportaciones, 0),
       ivaRedencionMonederos: displayedC3Rows.reduce((acc, r) => acc + r.ivaRedencionMonederos, 0),
       saldoAFavor: displayedC3Rows.reduce((acc, r) => acc + r.saldoAFavor, 0),
@@ -1876,31 +1884,19 @@ export const IvaReport: React.FC<IvaReportProps> = ({
       diferenciaReal: displayedC3Rows.reduce((acc, r) => acc + r.diferenciaReal, 0),
       kpi: displayedC3Rows.length > 0
         ? Number((displayedC3Rows.reduce((acc, r) => acc + r.kpi, 0) / displayedC3Rows.length).toFixed(1))
-        : 2.6,
+        : 0,
     };
-  }, [displayedC3Rows, selectedContralores, selectedTrimestre]);
+  }, [displayedC3Rows, selectedTrimestre]);
 
   // ===========================================================================
-  // DATOS Y ORDENAMIENTO CUADRO 4: Detalle Movimientos por Sociedad (BD IVA + Oficial)
+  // DATOS Y ORDENAMIENTO CUADRO 4: Detalle Movimientos por Sociedad (Google Sheets)
   // ===========================================================================
   const displayedC4Rows = useMemo(() => {
-    let list: IvaMovimientosSociedadRow[];
+    let list: IvaMovimientosSociedadRow[] = [];
 
     if (ivaDbUnified) {
       list = ivaDbUnified.c4Rows.map((r) => ({ ...r }));
     } else {
-      const staticMovByMonth: Record<string, IvaMovimientosSociedadRow[]> = {
-        enero: IVA_MOVIMIENTOS_SOCIEDAD_ENERO_ROWS,
-        febrero: IVA_MOVIMIENTOS_SOCIEDAD_FEBRERO_ROWS,
-        marzo: IVA_MOVIMIENTOS_SOCIEDAD_MARZO_ROWS,
-        abril: IVA_MOVIMIENTOS_SOCIEDAD_ABRIL_ROWS,
-        mayo: IVA_MOVIMIENTOS_SOCIEDAD_MAYO_ROWS,
-        junio: IVA_MOVIMIENTOS_SOCIEDAD_JUNIO_ROWS,
-        julio: IVA_MOVIMIENTOS_SOCIEDAD_JULIO_ROWS,
-        agosto: IVA_MOVIMIENTOS_SOCIEDAD_AGOSTO_ROWS,
-        septiembre: IVA_MOVIMIENTOS_SOCIEDAD_SEPTIEMBRE_ROWS,
-      };
-
       const singleMonthKey =
         selectedTrimestres.length === 1 && !['all', 'todos', 'q1', 'q2', 'q3', 'q4'].includes(selectedTrimestres[0].toLowerCase())
           ? selectedTrimestres[0].toLowerCase()
@@ -1909,18 +1905,9 @@ export const IvaReport: React.FC<IvaReportProps> = ({
       if (singleMonthKey) {
         if (ivaDbPeriods[singleMonthKey]?.movimientosRows?.length) {
           list = ivaDbPeriods[singleMonthKey].movimientosRows!.map((r) => ({ ...r }));
-        } else if (staticMovByMonth[singleMonthKey]) {
-          list = staticMovByMonth[singleMonthKey].map((r) => ({ ...r }));
-        } else {
-          list = [];
         }
-      } else {
-        const acumMovSource = ivaDbPeriods['acumulado']?.movimientosRows?.length
-          ? ivaDbPeriods['acumulado'].movimientosRows!
-          : IVA_MOVIMIENTOS_SOCIEDAD_ROWS;
-        list = acumMovSource.map((r) => ({
-          ...r,
-        }));
+      } else if (ivaDbPeriods['acumulado']?.movimientosRows?.length) {
+        list = ivaDbPeriods['acumulado'].movimientosRows!.map((r) => ({ ...r }));
       }
 
       if (selectedContralores.length > 0 && !selectedContralores.includes('all')) {
@@ -1954,7 +1941,7 @@ export const IvaReport: React.FC<IvaReportProps> = ({
       });
     }
     return list;
-  }, [ivaDbUnified, ivaDbPeriods, selectedContralores, selectedSociedadIds, selectedTrimestre, selectedTrimestres, sociedadSearch, sortFieldC4, sortDirectionC4]);
+  }, [ivaDbUnified, ivaDbPeriods, selectedContralores, selectedSociedadIds, selectedTrimestres, sociedadSearch, sortFieldC4, sortDirectionC4]);
 
   const totalC4 = useMemo(() => {
     if (ivaDbUnified) {
@@ -1966,36 +1953,17 @@ export const IvaReport: React.FC<IvaReportProps> = ({
       selectedSociedadIds.length === 0 &&
       !sociedadSearch.trim();
 
-    const staticMovTotalByMonth: Record<string, IvaMovimientosSociedadRow> = {
-      enero: IVA_MOVIMIENTOS_SOCIEDAD_ENERO_TOTAL,
-      febrero: IVA_MOVIMIENTOS_SOCIEDAD_FEBRERO_TOTAL,
-      marzo: IVA_MOVIMIENTOS_SOCIEDAD_MARZO_TOTAL,
-      abril: IVA_MOVIMIENTOS_SOCIEDAD_ABRIL_TOTAL,
-      mayo: IVA_MOVIMIENTOS_SOCIEDAD_MAYO_TOTAL,
-      junio: IVA_MOVIMIENTOS_SOCIEDAD_JUNIO_TOTAL,
-      julio: IVA_MOVIMIENTOS_SOCIEDAD_JULIO_TOTAL,
-      agosto: IVA_MOVIMIENTOS_SOCIEDAD_AGOSTO_TOTAL,
-      septiembre: IVA_MOVIMIENTOS_SOCIEDAD_SEPTIEMBRE_TOTAL,
-    };
-
     const singleMonthKey =
       selectedTrimestres.length === 1 && !['all', 'todos', 'q1', 'q2', 'q3', 'q4'].includes(selectedTrimestres[0].toLowerCase())
         ? selectedTrimestres[0].toLowerCase()
         : null;
 
     if (isUnfiltered) {
-      if (singleMonthKey) {
-        if (ivaDbPeriods[singleMonthKey]?.movimientosTotal) {
-          return ivaDbPeriods[singleMonthKey].movimientosTotal!;
-        }
-        if (staticMovTotalByMonth[singleMonthKey]) {
-          return staticMovTotalByMonth[singleMonthKey];
-        }
-      } else if (!singleMonthKey) {
-        if (ivaDbPeriods['acumulado']?.movimientosTotal) {
-          return ivaDbPeriods['acumulado'].movimientosTotal!;
-        }
-        return IVA_MOVIMIENTOS_SOCIEDAD_TOTAL;
+      if (singleMonthKey && ivaDbPeriods[singleMonthKey]?.movimientosTotal) {
+        return ivaDbPeriods[singleMonthKey].movimientosTotal!;
+      }
+      if (!singleMonthKey && ivaDbPeriods['acumulado']?.movimientosTotal) {
+        return ivaDbPeriods['acumulado'].movimientosTotal!;
       }
     }
 
@@ -2011,7 +1979,7 @@ export const IvaReport: React.FC<IvaReportProps> = ({
       diferenciaReal: displayedC4Rows.reduce((acc, r) => acc + r.diferenciaReal, 0),
       kpi: displayedC4Rows.length > 0
         ? Number((displayedC4Rows.reduce((acc, r) => acc + r.kpi, 0) / displayedC4Rows.length).toFixed(1))
-        : 2.6,
+        : 0,
     };
   }, [ivaDbUnified, ivaDbPeriods, displayedC4Rows, selectedTrimestre, selectedTrimestres, selectedContralores, selectedSociedadIds, sociedadSearch]);
 
@@ -2260,24 +2228,32 @@ export const IvaReport: React.FC<IvaReportProps> = ({
             EN SEGUIMIENTO (KPI {displayKpi})
           </span>
 
-          {activeIvaDbOverride && (
+          {(activeIvaDbOverride || hasIvaData) && (
             <span
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-black bg-emerald-500/95 text-white border border-emerald-300 shadow-2xs"
-              title={`Actualizado desde BD: ${activeIvaDbOverride.meta.filename}`}
+              title="Información sincronizada desde Google Sheets"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
-              BD Actualizada
+              Google Sheets al día
             </span>
           )}
 
           <button
             type="button"
-            onClick={() => openUploadModal('rubro-iva', activeIvaPeriodKey)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-[#E86C1D] hover:bg-[#d45f17] text-white border border-amber-300/60 transition-all shadow-2xs cursor-pointer active:scale-95"
-            title="Cargar o actualizar la base de datos de IVA desde Excel (hoja Base Tablero)"
+            disabled={isSyncingSheets}
+            onClick={() => {
+              const cfg = loadDriveConfig();
+              if (!isDriveTokenValid(cfg)) {
+                void handleGoogleLoginAndSync();
+              } else {
+                void performIvaSheetsSync();
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-[#E86C1D] hover:bg-[#d45f17] text-white border border-amber-300/60 transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-60"
+            title="Sincronizar información de IVA directamente desde Google Sheets"
           >
-            <Database className="w-3.5 h-3.5 text-amber-100" />
-            <span>Base de Datos IVA</span>
+            <RefreshCw className={`w-3.5 h-3.5 text-amber-100 ${isSyncingSheets ? 'animate-spin' : ''}`} />
+            <span>{isSyncingSheets ? 'Sincronizando...' : 'Sincronizar Google Sheets'}</span>
           </button>
 
           {/* Menú de Opciones PDF: Reporte Completo (1, 2 y 3) o por Tablero individual */}
@@ -2386,7 +2362,57 @@ export const IvaReport: React.FC<IvaReportProps> = ({
       </div>
 
       {/* ===================================================================== */}
+      {/* ESTADO DE SINCRONIZACIÓN GOOGLE SHEETS (SIN DATOS MUESTRA)            */}
+      {/* ===================================================================== */}
+      {!hasIvaData && (
+        <div className="p-5 sm:p-6 bg-pink-50/70 border-b border-pink-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#8A185B]/10 flex items-center justify-center text-[#8A185B] shrink-0">
+              {isSyncingSheets ? (
+                <RefreshCw className="w-5 h-5 animate-spin" />
+              ) : (
+                <AlertCircle className="w-5 h-5" />
+              )}
+            </div>
+            <div>
+              <h4 className="text-sm font-black text-[#8A185B]">
+                {isSyncingSheets
+                  ? 'Cargando información de 4. IVA desde Google Sheets...'
+                  : needsGoogleAuth
+                  ? 'Conecta tu cuenta corporativa de Google para cargar 4. IVA'
+                  : 'Pendiente de sincronización desde Google Sheets'}
+              </h4>
+              <p className="text-xs text-slate-600 mt-0.5">
+                {sheetsSyncError ||
+                  'Los datos de 4. IVA se obtienen en vivo desde Google Sheets.'}
+              </p>
+            </div>
+          </div>
 
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {needsGoogleAuth && (
+              <button
+                type="button"
+                disabled={isSyncingSheets}
+                onClick={() => void handleGoogleLoginAndSync()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-[#8A185B] hover:bg-[#73124b] text-white shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Iniciar sesión con Google y Cargar</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={isSyncingSheets}
+              onClick={() => void performIvaSheetsSync()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheets ? 'animate-spin' : ''}`} />
+              <span>Reintentar</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ===================================================================== */}
       {/* BARRA DE CHIPS DE FILTROS ACTIVOS                                     */}

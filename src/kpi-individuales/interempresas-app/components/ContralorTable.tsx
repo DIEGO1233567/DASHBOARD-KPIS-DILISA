@@ -9,8 +9,6 @@ import {
   Check, 
   User, 
   Building2, 
-  ChevronDown,
-  ChevronRight,
   Layers,
   Sparkles
 } from 'lucide-react';
@@ -20,8 +18,6 @@ import {
   formatNumber, 
   formatKpi, 
   exportContraloresToExcel,
-  getKpiBadgeStyle,
-  getKpiDotColor,
   getKpiCellColor,
   getKpiGlobalHorizontalCellColor
 } from '../utils/excelParser';
@@ -39,7 +35,6 @@ type SortField =
 
 export const ContralorTable: React.FC<ContralorTableProps> = ({ contralorData }) => {
   const [searchTerm, setSearchTerm] = useState('');
-  const [expandedContralor, setExpandedContralor] = useState<string | null>(null);
   
   const [sortField, setSortField] = useState<SortField>('contralor');
   const [sortAsc, setSortAsc] = useState<boolean>(true);
@@ -85,21 +80,19 @@ export const ContralorTable: React.FC<ContralorTableProps> = ({ contralorData })
   const grandTotals = useMemo(() => {
     let partidasTotal = 0;
     let importeTotal = 0;
-    let kpiNumTotal = 0;
-    const allSociedadesSet = new Set<string>();
+    let totalSociedades = 0;
 
     contralorData.forEach(r => {
       partidasTotal += r.partidasTotal;
       importeTotal += r.importeTotal;
-      kpiNumTotal += r.kpiNumTotal;
-      r.sociedadesList.forEach(s => allSociedadesSet.add(s));
+      totalSociedades += r.sociedadesCount;
     });
 
     const kpiPromTotal = contralorData.length > 0 ? Number((contralorData.reduce((acc, c) => acc + c.kpiPromTotal, 0) / contralorData.length).toFixed(2)) : 0;
 
     return {
       totalContralores: contralorData.length,
-      totalSociedades: allSociedadesSet.size,
+      totalSociedades,
       partidasTotal,
       importeTotal,
       kpiPromTotal,
@@ -136,10 +129,6 @@ export const ContralorTable: React.FC<ContralorTableProps> = ({ contralorData })
     navigator.clipboard.writeText(textToCopy);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
-  };
-
-  const toggleExpand = (contralor: string) => {
-    setExpandedContralor(prev => prev === contralor ? null : contralor);
   };
 
   const renderSortIcon = (field: SortField) => {
@@ -255,9 +244,6 @@ export const ContralorTable: React.FC<ContralorTableProps> = ({ contralorData })
                 </span>
               )}
             </div>
-            <div className="text-xs text-slate-500 font-medium">
-              💡 Haga clic en cualquier fila para desplegar las sociedades asignadas
-            </div>
           </div>
         </div>
 
@@ -346,76 +332,42 @@ export const ContralorTable: React.FC<ContralorTableProps> = ({ contralorData })
                 </tr>
               ) : (
                 sortedData.map((row, idx) => {
-                  const isExpanded = expandedContralor === row.contralor;
                   return (
-                    <React.Fragment key={row.contralor}>
-                      <tr 
-                        id={`contralor-row-${idx}`}
-                        onClick={() => toggleExpand(row.contralor)}
-                        className={`hover:bg-pink-100/60 transition-colors cursor-pointer text-sm ${
-                          idx % 2 === 0 ? 'bg-white' : 'bg-rose-50/30'
-                        } ${isExpanded ? 'bg-pink-100/80 font-bold' : ''}`}
-                      >
-                        {/* Contralor */}
-                        <td className="py-3.5 px-4 font-bold text-slate-900 whitespace-nowrap">
-                          <div className="flex items-center gap-2.5">
-                            {isExpanded ? (
-                              <ChevronDown className="w-4 h-4 text-[#E10098] shrink-0" />
-                            ) : (
-                              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                            )}
-                            <span className="text-sm font-bold text-slate-900">{row.contralor}</span>
-                          </div>
-                        </td>
+                    <tr 
+                      key={row.contralor}
+                      id={`contralor-row-${idx}`}
+                      className={`hover:bg-pink-100/60 transition-colors text-sm ${
+                        idx % 2 === 0 ? 'bg-white' : 'bg-rose-50/30'
+                      }`}
+                    >
+                      {/* Contralor */}
+                      <td className="py-3.5 px-4 font-bold text-slate-900 whitespace-nowrap">
+                        <span className="text-sm font-bold text-slate-900">{row.contralor}</span>
+                      </td>
 
-                        {/* Sociedades Count Badge */}
-                        <td className="py-3.5 px-4 border-r border-rose-200 text-center">
-                          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold bg-pink-100 text-pink-900 border border-pink-300 shadow-2xs">
-                            {row.sociedadesCount} {row.sociedadesCount === 1 ? 'sociedad' : 'sociedades'}
-                          </span>
-                        </td>
+                      {/* Sociedades Count Badge */}
+                      <td className="py-3.5 px-4 border-r border-rose-200 text-center">
+                        <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold bg-pink-100 text-pink-900 border border-pink-300 shadow-2xs">
+                          {row.sociedadesCount} {row.sociedadesCount === 1 ? 'sociedad' : 'sociedades'}
+                        </span>
+                      </td>
 
-                        {/* Total Partidas */}
-                        <td className="py-3.5 px-4 text-right bg-rose-50/40 font-bold text-slate-900 text-sm">
-                          {formatNumber(row.partidasTotal)}
-                        </td>
+                      {/* Total Partidas */}
+                      <td className="py-3.5 px-4 text-right bg-rose-50/40 font-bold text-slate-900 text-sm">
+                        {formatNumber(row.partidasTotal)}
+                      </td>
 
-                        {/* Total Importe ML */}
-                        <td className="py-3.5 px-4 text-right bg-rose-50/30 font-mono text-sm font-bold text-rose-950">
-                          {formatCurrencyMatrix(row.importeTotal)}
-                        </td>
+                      {/* Total Importe ML */}
+                      <td className="py-3.5 px-4 text-right bg-rose-50/30 font-mono text-sm font-bold text-rose-950">
+                        {formatCurrencyMatrix(row.importeTotal)}
+                      </td>
 
-                        {/* KPI Global con Semáforo */}
-                        <td className={`py-3.5 px-4 text-center font-mono font-black text-base ${getKpiCellColor(row.kpiPromTotal)}`}>
-                          {formatKpi(row.kpiPromTotal)}
-                        </td>
+                      {/* KPI Global con Semáforo */}
+                      <td className={`py-3.5 px-4 text-center font-mono font-black text-base ${getKpiCellColor(row.kpiPromTotal)}`}>
+                        {formatKpi(row.kpiPromTotal)}
+                      </td>
 
-                      </tr>
-
-                      {/* Expandable Sociedades List */}
-                      {isExpanded && (
-                        <tr className="bg-gradient-to-r from-pink-100/70 via-purple-50/60 to-rose-100/70 border-b-2 border-rose-300">
-                          <td colSpan={5} className="py-4 px-8">
-                            <div className="flex items-start gap-3 text-xs sm:text-sm">
-                              <span className="font-black text-[#831843] shrink-0 mt-0.5">
-                                Sociedades administradas ({row.sociedadesList.length}):
-                              </span>
-                              <div className="flex flex-wrap gap-2">
-                                {row.sociedadesList.map(soc => (
-                                  <span 
-                                    key={soc}
-                                    className="inline-flex items-center px-3 py-1 rounded-lg bg-white border border-rose-300 text-slate-900 text-xs font-bold shadow-2xs"
-                                  >
-                                    <Building2 className="w-3.5 h-3.5 text-[#E10098] mr-1.5" />
-                                    {soc}
-                                  </span>
-                                ))}
-                              </div>
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </React.Fragment>
+                    </tr>
                   );
                 })
               )}

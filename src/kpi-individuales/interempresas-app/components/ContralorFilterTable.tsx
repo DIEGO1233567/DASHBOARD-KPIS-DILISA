@@ -8,8 +8,7 @@ import {
   ArrowUp, 
   ArrowDown, 
   Building2, 
-  ChevronDown, 
-  ChevronRight
+  ChevronDown
 } from 'lucide-react';
 import { IntercoRecord } from '../types';
 import { 
@@ -46,7 +45,6 @@ export const ContralorFilterTable: React.FC<ContralorFilterTableProps> = ({ reco
   
   const [sortField, setSortField] = useState<SortField>('sociedadesCount');
   const [sortAsc, setSortAsc] = useState<boolean>(false);
-  const [expandedContralor, setExpandedContralor] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   // Reset filters when records change so new database is shown completely
@@ -160,8 +158,15 @@ export const ContralorFilterTable: React.FC<ContralorFilterTableProps> = ({ reco
     const uniqueSociedades = new Set<string>();
     sortedData.forEach(c => c.sociedadesList.forEach(s => uniqueSociedades.add(s)));
 
+    const hasExplicitNoSoc = filteredRecords.some(
+      r => typeof r.noSociedades === 'number' && r.noSociedades > 0
+    );
+    const totalSociedades = hasExplicitNoSoc
+      ? sortedData.reduce((acc, curr) => acc + curr.sociedadesCount, 0)
+      : uniqueSociedades.size;
+
     return {
-      totalSociedades: uniqueSociedades.size,
+      totalSociedades,
       totalContralores: sortedData.length,
       totalPartidas,
       totalPartidasDeudor,
@@ -172,7 +177,7 @@ export const ContralorFilterTable: React.FC<ContralorFilterTableProps> = ({ reco
       totalImporteAcreedor,
       kpiPromTotal
     };
-  }, [sortedData]);
+  }, [sortedData, filteredRecords]);
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
@@ -546,103 +551,57 @@ export const ContralorFilterTable: React.FC<ContralorFilterTableProps> = ({ reco
               </tr>
             ) : (
               sortedData.map((row, idx) => {
-                const isExpanded = expandedContralor === row.contralor;
                 const isEven = idx % 2 === 0;
 
-                // KPI heatmap colors
-                const isGood = row.kpiPromTotal >= 3.0;
-                const isMedium = row.kpiPromTotal >= 2.0 && row.kpiPromTotal < 3.0;
-
-                const kpiCellBg = isGood
-                  ? 'bg-[#ECFDF5] text-[#065F46]'
-                  : isMedium
-                  ? 'bg-[#FFFBEB] text-[#B45309]'
-                  : 'bg-[#FFF1F2] text-[#BE123C]';
-
                 return (
-                  <React.Fragment key={row.contralor}>
-                    <tr className={`transition-colors hover:bg-pink-50/60 ${isEven ? 'bg-white' : 'bg-slate-50/40'}`}>
-                      
-                      {/* Columna 1: Contralor */}
-                      <td className="py-3 px-4 border-r border-slate-200/80">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-[#8A185B] to-[#BE185D] text-white flex items-center justify-center font-bold text-xs shadow-2xs shrink-0">
-                            {row.contralor.replace(/^(C\.P\.|Mtra\.|Lic\.|Mtro\.|Ing\.)\s*/i, '').charAt(0)}
-                          </div>
-                          <div>
-                            <span className="font-extrabold text-slate-900 block leading-tight">
-                              {row.contralor}
-                            </span>
-                            <span className="text-[11px] text-slate-400 font-medium">
-                              Responsable Contralor
-                            </span>
-                          </div>
+                  <tr key={row.contralor} className={`transition-colors hover:bg-pink-50/60 ${isEven ? 'bg-white' : 'bg-slate-50/40'}`}>
+                    
+                    {/* Columna 1: Contralor */}
+                    <td className="py-3 px-4 border-r border-slate-200/80">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-[#8A185B] to-[#BE185D] text-white flex items-center justify-center font-bold text-xs shadow-2xs shrink-0">
+                          {row.contralor.replace(/^(C\.P\.|Mtra\.|Lic\.|Mtro\.|Ing\.)\s*/i, '').charAt(0)}
                         </div>
-                      </td>
-
-                      {/* Columna 2: Numero de Sociedades */}
-                      <td className="py-3 px-4 text-center border-r border-slate-200/80">
-                        <button
-                          onClick={() => setExpandedContralor(isExpanded ? null : row.contralor)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-pink-50 text-[#9D174D] border border-pink-200 hover:bg-pink-100 transition-all cursor-pointer shadow-2xs"
-                          title="Click para ver las sociedades que tiene asignadas"
-                        >
-                          <Building2 className="w-3.5 h-3.5 text-[#D80075]" />
-                          <span>{row.sociedadesCount}</span>
-                          {isExpanded ? (
-                            <ChevronDown className="w-3 h-3 text-[#D80075]" />
-                          ) : (
-                            <ChevronRight className="w-3 h-3 text-pink-400" />
-                          )}
-                        </button>
-                      </td>
-
-                      {/* Columna 3: No partidas */}
-                      <td className="py-3 px-4 text-right font-black text-slate-900 font-mono border-r border-slate-200/80">
-                        {formatNumber(row.partidasTotal)}
-                      </td>
-
-                      {/* Columna 4: Importe en moneda local (Columna O Neta) */}
-                      <td 
-                        className="py-3 px-4 text-right font-mono text-sm border-r border-slate-200/80"
-                        title={`Suma Columna O exacta: ${formatCurrencyMatrixExact(row.importeTotal)} MXN (Deudor: ${formatCurrencyMatrixExact(row.importeDeudor)} | Acreedor: ${formatCurrencyMatrixExact(row.importeAcreedor)})`}
-                      >
-                        <div className={`font-black ${row.importeTotal < 0 ? 'text-red-600' : 'text-slate-900'}`}>
-                          {fmtCurr(row.importeTotal)}
+                        <div>
+                          <span className="font-extrabold text-slate-900 block leading-tight">
+                            {row.contralor}
+                          </span>
+                          <span className="text-[11px] text-slate-400 font-medium">
+                            Responsable Contralor
+                          </span>
                         </div>
-                      </td>
+                      </div>
+                    </td>
 
-                      {/* Columna 5: KPI */}
-                      <td className={`py-3 px-4 text-center font-mono font-black text-base ${getKpiCellColor(row.kpiPromTotal)}`}>
-                        {formatKpi(row.kpiPromTotal)}
-                      </td>
+                    {/* Columna 2: Numero de Sociedades */}
+                    <td className="py-3 px-4 text-center border-r border-slate-200/80">
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-pink-50 text-[#9D174D] border border-pink-200 shadow-2xs">
+                        <Building2 className="w-3.5 h-3.5 text-[#D80075]" />
+                        <span>{row.sociedadesCount}</span>
+                      </span>
+                    </td>
 
-                    </tr>
+                    {/* Columna 3: No partidas */}
+                    <td className="py-3 px-4 text-right font-black text-slate-900 font-mono border-r border-slate-200/80">
+                      {formatNumber(row.partidasTotal)}
+                    </td>
 
-                    {/* Desglose de Sociedades si está expandido */}
-                    {isExpanded && (
-                      <tr className="bg-pink-50/40 border-y border-pink-100">
-                        <td colSpan={5} className="py-3 px-6">
-                          <div className="pl-6 space-y-1.5">
-                            <p className="text-xs font-black uppercase text-[#8A185B] tracking-wider">
-                              Sociedades asignadas a {row.contralor} ({row.sociedadesCount}):
-                            </p>
-                            <div className="flex flex-wrap gap-2 pt-1">
-                              {row.sociedadesList.map(soc => (
-                                <span
-                                  key={soc}
-                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white rounded-lg border border-pink-200 text-xs font-bold text-slate-800 shadow-2xs"
-                                >
-                                  <Building2 className="w-3.5 h-3.5 text-[#D80075]" />
-                                  <span>{soc}</span>
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </React.Fragment>
+                    {/* Columna 4: Importe en moneda local (Columna O Neta) */}
+                    <td 
+                      className="py-3 px-4 text-right font-mono text-sm border-r border-slate-200/80"
+                      title={`Suma Columna O exacta: ${formatCurrencyMatrixExact(row.importeTotal)} MXN (Deudor: ${formatCurrencyMatrixExact(row.importeDeudor)} | Acreedor: ${formatCurrencyMatrixExact(row.importeAcreedor)})`}
+                    >
+                      <div className={`font-black ${row.importeTotal < 0 ? 'text-red-600' : 'text-slate-900'}`}>
+                        {fmtCurr(row.importeTotal)}
+                      </div>
+                    </td>
+
+                    {/* Columna 5: KPI */}
+                    <td className={`py-3 px-4 text-center font-mono font-black text-base ${getKpiCellColor(row.kpiPromTotal)}`}>
+                      {formatKpi(row.kpiPromTotal)}
+                    </td>
+
+                  </tr>
                 );
               })
             )}

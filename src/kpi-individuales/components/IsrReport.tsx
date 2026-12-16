@@ -35,42 +35,32 @@ import {
   Download,
   Mail,
   ChevronRight,
-  Database,
+  RefreshCw,
+  LogIn,
+  AlertCircle,
 } from 'lucide-react';
 import { PdfExportButton } from './PdfExportButton';
 import { exportIsrPdf } from '../utils/exportIsrPdf';
 import * as XLSX from 'xlsx';
+import type { IsrContralorRow, IsrSociedadRow } from '../data/isrData';
 import {
-  ISR_CONTRALOR_ROWS,
-  ISR_GRAND_TOTAL,
-  ISR_CONTRALOR_ROWS_ACUMULADO,
-  ISR_GRAND_TOTAL_ACUMULADO,
-  ISR_CONTRALOR_ROWS_JUNIO,
-  ISR_CONTRALOR_ROWS_JULIO,
-  ISR_CONTRALOR_ROWS_AGOSTO,
-  ISR_CONTRALOR_ROWS_SEPTIEMBRE,
-  ISR_GRAND_TOTAL_JUNIO,
-  ISR_GRAND_TOTAL_JULIO,
-  ISR_GRAND_TOTAL_AGOSTO,
-  ISR_GRAND_TOTAL_SEPTIEMBRE,
-  MESES_ISR,
-  ISR_SOCIEDAD_ROWS,
-  ISR_SOCIEDAD_ROWS_ACUMULADO,
-  ISR_SOCIEDAD_ROWS_JUNIO,
-  ISR_SOCIEDAD_ROWS_JULIO,
-  ISR_SOCIEDAD_ROWS_AGOSTO,
-  ISR_SOCIEDAD_ROWS_SEPTIEMBRE,
-  ISR_SOCIEDAD_TOTAL,
-  ISR_SOCIEDAD_TOTAL_ACUMULADO,
-  ISR_SOCIEDAD_TOTAL_JUNIO,
-  ISR_SOCIEDAD_TOTAL_JULIO,
-  ISR_SOCIEDAD_TOTAL_AGOSTO,
-  ISR_SOCIEDAD_TOTAL_SEPTIEMBRE,
-  IsrContralorRow,
-  IsrSociedadRow,
   formatIsrCurrency as formatIsrCurrencyData,
   formatIsrNumber,
 } from '../data/isrData';
+import {
+  persistKpiPeriods,
+  syncKpiFromGoogleSheets,
+  KpiSheetsAuthRequiredError,
+} from '../utils/ivaIsrSheetsSync';
+import {
+  ensureValidGoogleToken,
+  invalidateExpiredGoogleToken,
+  isDriveTokenValid,
+  loadDriveConfig,
+  saveDriveConfig,
+  subscribeDriveAuthChange,
+} from '../../utils/driveSync';
+import { requestGoogleAccessToken } from '../../utils/googleAuth';
 import { useCurrencyUnit } from '../context/CurrencyUnitContext';
 import { CurrencyUnitToggle } from './CurrencyUnitToggle';
 import { getKpiSemaforo } from '../utils/kpiFormatters';
@@ -135,6 +125,7 @@ interface IsrReportProps {
   className?: string;
   rubroNumero?: number;
   totalRubros?: number;
+  onVolver?: () => void;
 }
 
 type TableroViewMode = 'all' | 'contralor' | 'sociedad';
@@ -146,13 +137,110 @@ export const IsrReport: React.FC<IsrReportProps> = ({
   className = '',
   rubroNumero = 6,
   totalRubros = 12,
+  onVolver,
 }) => {
   const { unit } = useCurrencyUnit();
-  const { dbState, openUploadModal } = useKpiDatabase();
+  const { dbState } = useKpiDatabase();
   const isrDbPeriods = useMemo(
     () => (dbState.kpis['rubro-isr']?.periods || {}) as Record<string, IsrPeriodOverrideData>,
     [dbState.kpis]
   );
+  const hasIsrData = Object.keys(isrDbPeriods).length > 0;
+  const hasIsrDataRef = useRef(false);
+  hasIsrDataRef.current = hasIsrData;
+
+  const [isSyncingSheets, setIsSyncingSheets] = useState(false);
+  const [sheetsSyncError, setSheetsSyncError] = useState<string | null>(null);
+  const [needsGoogleAuth, setNeedsGoogleAuth] = useState(false);
+  const lastSyncedTokenRef = useRef<string>('');
+
+  const performIsrSheetsSync = React.useCallback(async (explicitToken?: string) => {
+    setIsSyncingSheets(true);
+    setSheetsSyncError(null);
+    try {
+      let tokenToUse = explicitToken;
+      let userEmail = loadDriveConfig().googleUser?.email || 'Google Sheets';
+      if (tokenToUse === undefined) {
+        const valid = await ensureValidGoogleToken({ allowInteractive: false });
+        tokenToUse = valid?.accessToken || '';
+        if (valid?.email) userEmail = valid.email;
+      }
+
+      const runFetch = async (tok?: string) => {
+        const res = await syncKpiFromGoogleSheets('rubro-isr', tok || undefined, userEmail);
+        lastSyncedTokenRef.current = tok || '';
+        await persistKpiPeriods('rubro-isr', res.periodsMap);
+        setNeedsGoogleAuth(false);
+      };
+
+      try {
+        await runFetch(tokenToUse);
+      } catch (firstErr: unknown) {
+        if (
+          firstErr instanceof KpiSheetsAuthRequiredError &&
+          firstErr.reason === 'token_expired'
+        ) {
+          invalidateExpiredGoogleToken();
+        }
+        throw firstErr;
+      }
+    } catch (err: unknown) {
+      if (err instanceof KpiSheetsAuthRequiredError) {
+        setNeedsGoogleAuth(err.reason !== 'permission_denied');
+        setSheetsSyncError(err.message);
+      } else {
+        setSheetsSyncError(
+          err instanceof Error ? err.message : 'No se pudo cargar la hoja de ISR desde Google Sheets.'
+        );
+      }
+    } finally {
+      setIsSyncingSheets(false);
+    }
+  }, []);
+
+  const handleGoogleLoginAndSync = React.useCallback(async () => {
+    setIsSyncingSheets(true);
+    setSheetsSyncError(null);
+    try {
+      const cfg = loadDriveConfig();
+      const authRes = await requestGoogleAccessToken(
+        cfg.googleClientId || undefined,
+        cfg.googleUser?.email || undefined
+      );
+      if (authRes.accessToken) {
+        saveDriveConfig({
+          accessToken: authRes.accessToken,
+          tokenExpiresAt: Date.now() + (authRes.expiresIn || 3599) * 1000,
+          googleUser: authRes.userInfo || cfg.googleUser,
+          authMethod: 'oauth',
+        });
+        await performIsrSheetsSync(authRes.accessToken);
+      } else {
+        setIsSyncingSheets(false);
+      }
+    } catch (err: unknown) {
+      setIsSyncingSheets(false);
+      const msg = err instanceof Error ? err.message : String(err || '');
+      if (msg !== 'POPUP_CLOSED') {
+        setSheetsSyncError(msg || 'No se pudo autenticar con Google.');
+      }
+    }
+  }, [performIsrSheetsSync]);
+
+  useEffect(() => {
+    if (!hasIsrDataRef.current) {
+      void performIsrSheetsSync();
+    }
+  }, [performIsrSheetsSync]);
+
+  useEffect(() => {
+    return subscribeDriveAuthChange((cfg) => {
+      const validToken = isDriveTokenValid(cfg) ? cfg.accessToken.trim() : '';
+      if (validToken && (!hasIsrDataRef.current || validToken !== lastSyncedTokenRef.current)) {
+        void performIsrSheetsSync(validToken);
+      }
+    });
+  }, [performIsrSheetsSync]);
 
   // Formateador dinámico con unidad (Miles o Pesos exactos) y formato numérico con signo negativo exacto a las imágenes
   const formatIsrCurrency = (val: number | null | undefined) => formatIsrCurrencyData(val, unit, false);
@@ -319,7 +407,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
     } catch (e) {
       console.error(e);
     }
-    return DEFAULT_JUSTIFICACIONES;
+    return {};
   });
 
   const [selectedContralorForJustificacion, setSelectedContralorForJustificacion] = useState<IsrContralorRow | null>(null);
@@ -478,6 +566,11 @@ export const IsrReport: React.FC<IsrReportProps> = ({
   }, []);
 
   const handleScrollToTop = () => {
+    if (onVolver) {
+      onVolver();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     const el = document.getElementById('reporte-indice-general');
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -510,8 +603,8 @@ export const IsrReport: React.FC<IsrReportProps> = ({
         id: m.id,
         label: m.label,
         short: m.short,
-        disabled: m.baseDisabled && !hasDb,
-        subtitle: hasDb ? 'Actualizado desde BD' : m.baseDisabled ? 'Sin información disponible' : '',
+        disabled: !hasDb,
+        subtitle: hasDb ? 'Actualizado desde Google Sheets' : 'Sin datos en hoja',
       };
     });
   }, [isrDbPeriods]);
@@ -554,45 +647,28 @@ export const IsrReport: React.FC<IsrReportProps> = ({
       };
     }
 
-    if (activeIsrPeriodKey === 'acumulado') {
-      return {
-        rows: ISR_CONTRALOR_ROWS_ACUMULADO,
-        total: ISR_GRAND_TOTAL_ACUMULADO,
-        kpi: 2.7,
-      };
-    }
-    if (activeIsrPeriodKey === 'junio') {
-      return {
-        rows: ISR_CONTRALOR_ROWS_JUNIO,
-        total: ISR_GRAND_TOTAL_JUNIO,
-        kpi: 2.3,
-      };
-    }
-    if (activeIsrPeriodKey === 'julio') {
-      return {
-        rows: ISR_CONTRALOR_ROWS_JULIO,
-        total: ISR_GRAND_TOTAL_JULIO,
-        kpi: 2.5,
-      };
-    }
-    if (activeIsrPeriodKey === 'agosto') {
-      return {
-        rows: ISR_CONTRALOR_ROWS_AGOSTO,
-        total: ISR_GRAND_TOTAL_AGOSTO,
-        kpi: 3.0,
-      };
-    }
-    if (activeIsrPeriodKey === 'septiembre') {
-      return {
-        rows: ISR_CONTRALOR_ROWS_SEPTIEMBRE,
-        total: ISR_GRAND_TOTAL_SEPTIEMBRE,
-        kpi: 3.1,
-      };
-    }
     return {
-      rows: ISR_CONTRALOR_ROWS_ACUMULADO,
-      total: ISR_GRAND_TOTAL_ACUMULADO,
-      kpi: 2.7,
+      rows: [],
+      total: {
+        id: `isr-c-total-${activeIsrPeriodKey}`,
+        rowLabel: 'TOTAL',
+        contralor: 'TOTAL',
+        periodo: selectedMes === 'all' ? 'Acumulado' : selectedMes,
+        mes: selectedMes === 'all' ? 'Acumulado' : selectedMes,
+        sociedadesACargo: 0,
+        provisionIsrAnual: 0,
+        movimientosConciliacion: 0,
+        totalMovConciliados: 0,
+        sdo22000001: 0,
+        cta22000001: 0,
+        provPpIsr: 0,
+        declaracion: 0,
+        imptosConsolidacion: null,
+        diferencia: 0,
+        diferenciaReal: 0,
+        kpi: 0,
+      },
+      kpi: 0,
     };
   }, [isrDbPeriods, activeIsrPeriodKey, selectedMes]);
 
@@ -601,25 +677,10 @@ export const IsrReport: React.FC<IsrReportProps> = ({
     if (dbOv?.sociedadRows?.length) {
       return dbOv.sociedadRows;
     }
-    if (activeIsrPeriodKey === 'acumulado') {
-      return ISR_SOCIEDAD_ROWS_ACUMULADO;
-    }
-    if (activeIsrPeriodKey === 'junio') {
-      return ISR_SOCIEDAD_ROWS_JUNIO;
-    }
-    if (activeIsrPeriodKey === 'julio') {
-      return ISR_SOCIEDAD_ROWS_JULIO;
-    }
-    if (activeIsrPeriodKey === 'agosto') {
-      return ISR_SOCIEDAD_ROWS_AGOSTO;
-    }
-    if (activeIsrPeriodKey === 'septiembre') {
-      return ISR_SOCIEDAD_ROWS_SEPTIEMBRE;
-    }
-    return ISR_SOCIEDAD_ROWS_ACUMULADO;
+    return [];
   }, [isrDbPeriods, activeIsrPeriodKey]);
 
-  const currentMonthSociedadTotal = useMemo(() => {
+  const currentMonthSociedadTotal = useMemo<IsrSociedadRow>(() => {
     const dbOv = isrDbPeriods[activeIsrPeriodKey];
     if (dbOv?.sociedadTotal) {
       return dbOv.sociedadTotal;
@@ -645,22 +706,23 @@ export const IsrReport: React.FC<IsrReportProps> = ({
         kpi: Number((dbOv.sociedadRows.reduce((a, b) => a + b.kpi, 0) / dbOv.sociedadRows.length).toFixed(1)),
       };
     }
-    if (activeIsrPeriodKey === 'acumulado') {
-      return ISR_SOCIEDAD_TOTAL_ACUMULADO;
-    }
-    if (activeIsrPeriodKey === 'junio') {
-      return ISR_SOCIEDAD_TOTAL_JUNIO;
-    }
-    if (activeIsrPeriodKey === 'julio') {
-      return ISR_SOCIEDAD_TOTAL_JULIO;
-    }
-    if (activeIsrPeriodKey === 'agosto') {
-      return ISR_SOCIEDAD_TOTAL_AGOSTO;
-    }
-    if (activeIsrPeriodKey === 'septiembre') {
-      return ISR_SOCIEDAD_TOTAL_SEPTIEMBRE;
-    }
-    return ISR_SOCIEDAD_TOTAL_ACUMULADO;
+    return {
+      id: `isr-soc-total-${activeIsrPeriodKey}`,
+      numSociedad: 'Total',
+      razonSocial: '',
+      periodo: selectedMes === 'all' ? 'Acumulado' : selectedMes,
+      mes: selectedMes === 'all' ? 'Acumulado' : selectedMes,
+      sdo22000001: 0,
+      cta22000001: 0,
+      provisionIsrAnual: 0,
+      movimientosConciliacion: 0,
+      totalMovConciliados: 0,
+      provPpIsr: 0,
+      declaracion: 0,
+      diferencia: 0,
+      diferenciaReal: 0,
+      kpi: 0,
+    };
   }, [isrDbPeriods, activeIsrPeriodKey, selectedMes]);
 
   const contraloresList = useMemo(() => {
@@ -723,11 +785,6 @@ export const IsrReport: React.FC<IsrReportProps> = ({
   // =========================================================================
   const filteredContralorRows = useMemo(() => {
     let list = [...currentMonthData.rows];
-    if (!isCurrentIsrPeriodFromDb) {
-      list = list.filter(
-        (r) => !(r.rowLabel === 'Etzna Serna' && r.sdo22000001 === 0 && r.diferencia === 0)
-      );
-    }
 
     // Filtro por Contralores seleccionados en top bar
     if (effectiveContralores.length > 0) {
@@ -760,7 +817,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
     }
 
     return list;
-  }, [currentMonthData, isCurrentIsrPeriodFromDb, effectiveContralores, contralorSearch, contralorSortField, contralorSortDir]);
+  }, [currentMonthData, effectiveContralores, contralorSearch, contralorSortField, contralorSortDir]);
 
   // Totales calculados para Tablero 1
   const calculatedContralorTotal = useMemo<IsrContralorRow>(() => {
@@ -813,13 +870,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
   // FILTRADO Y ORDENAMIENTO - TABLERO 2: DETALLE POR SOCIEDAD (IMÁGENES 1 & 2)
   // =========================================================================
   const filteredSociedadRows = useMemo(() => {
-    const zeroExemptSociedades = ['775', '213', '800', '190', '112', '115'];
     let list = [...currentMonthSociedadRows];
-    if (!isCurrentIsrPeriodFromDb) {
-      list = list.filter(
-        (r) => !(zeroExemptSociedades.includes(r.numSociedad) && r.sdo22000001 === 0 && r.diferencia === 0)
-      );
-    }
 
     // Filtro por Año seleccionado
     if (selectedAnio && selectedAnio !== 'all') {
@@ -869,7 +920,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
     }
 
     return list;
-  }, [currentMonthSociedadRows, isCurrentIsrPeriodFromDb, selectedAnio, selectedContralores, selectedSociedadIds, sociedadSearch, sociedadSortField, sociedadSortDir]);
+  }, [currentMonthSociedadRows, selectedAnio, selectedContralores, selectedSociedadIds, sociedadSearch, sociedadSortField, sociedadSortDir]);
 
   // Totales calculados para Tablero 2
   const calculatedSociedadTotal = useMemo<IsrSociedadRow>(() => {
@@ -1124,21 +1175,32 @@ export const IsrReport: React.FC<IsrReportProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-end md:self-center">
-          {isCurrentIsrPeriodFromDb && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black bg-emerald-500 text-white border border-emerald-300 shadow-2xs">
-              <Database className="w-3 h-3" />
-              BD Actualizada
+          {(isCurrentIsrPeriodFromDb || hasIsrData) && (
+            <span
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-black bg-emerald-500/95 text-white border border-emerald-300 shadow-2xs"
+              title="Información sincronizada desde Google Sheets"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Google Sheets al día
             </span>
           )}
 
           <button
             type="button"
-            onClick={() => openUploadModal('rubro-isr', activeIsrPeriodKey)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-[#E86C1D] hover:bg-[#d45f17] text-white border border-amber-300/70 transition-all shadow-2xs cursor-pointer active:scale-95"
-            title="Subir o actualizar la base de datos de ISR desde Excel"
+            disabled={isSyncingSheets}
+            onClick={() => {
+              const cfg = loadDriveConfig();
+              if (!isDriveTokenValid(cfg)) {
+                void handleGoogleLoginAndSync();
+              } else {
+                void performIsrSheetsSync();
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-[#E86C1D] hover:bg-[#d45f17] text-white border border-amber-300/70 transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-60"
+            title="Sincronizar información de ISR directamente desde Google Sheets"
           >
-            <Database className="w-3.5 h-3.5" />
-            <span>Subir Base ISR</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheets ? 'animate-spin' : ''}`} />
+            <span>{isSyncingSheets ? 'Sincronizando...' : 'Sincronizar Google Sheets'}</span>
           </button>
 
           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black bg-rose-600 text-white border border-rose-500 shadow-2xs">
@@ -1292,6 +1354,59 @@ export const IsrReport: React.FC<IsrReportProps> = ({
           </button>
         </div>
       </div>
+
+      {/* ===================================================================== */}
+      {/* ESTADO DE SINCRONIZACIÓN GOOGLE SHEETS (SIN DATOS MUESTRA)            */}
+      {/* ===================================================================== */}
+      {!hasIsrData && (
+        <div className="p-5 sm:p-6 bg-pink-50/70 border-b border-pink-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#8A185B]/10 flex items-center justify-center text-[#8A185B] shrink-0">
+              {isSyncingSheets ? (
+                <RefreshCw className="w-5 h-5 animate-spin" />
+              ) : (
+                <AlertCircle className="w-5 h-5" />
+              )}
+            </div>
+            <div>
+              <h4 className="text-sm font-black text-[#8A185B]">
+                {isSyncingSheets
+                  ? 'Cargando información de 5. ISR desde Google Sheets...'
+                  : needsGoogleAuth
+                  ? 'Conecta tu cuenta corporativa de Google para cargar 5. ISR'
+                  : 'Pendiente de sincronización desde Google Sheets'}
+              </h4>
+              <p className="text-xs text-slate-600 mt-0.5">
+                {sheetsSyncError ||
+                  'Los datos de 5. ISR se obtienen en vivo desde Google Sheets.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {needsGoogleAuth && (
+              <button
+                type="button"
+                disabled={isSyncingSheets}
+                onClick={() => void handleGoogleLoginAndSync()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-[#8A185B] hover:bg-[#73124b] text-white shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Iniciar sesión con Google y Cargar</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={isSyncingSheets}
+              onClick={() => void performIsrSheetsSync()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheets ? 'animate-spin' : ''}`} />
+              <span>Reintentar</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ===================================================================== */}
       {/* BARRA DE CHIPS DE FILTROS ACTIVOS                                     */}

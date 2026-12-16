@@ -1185,7 +1185,31 @@ function parseBaseTableroIvaSheet(
   };
 }
 
-function parseIvaWorkbook(
+export function buildWorkbookFromSheetMatrices(
+  sheets: Array<{ title: string; values: unknown[][] }>
+): XLSX.WorkBook {
+  const wb = XLSX.utils.book_new();
+  const usedNames = new Set<string>();
+  for (let i = 0; i < sheets.length; i++) {
+    const s = sheets[i];
+    const ws = XLSX.utils.aoa_to_sheet(Array.isArray(s.values) ? s.values : []);
+    let baseName = String(s.title || `Hoja_${i + 1}`)
+      .replace(/[\\/?*[\]:]/g, ' ')
+      .trim()
+      .slice(0, 31) || `Hoja_${i + 1}`;
+    let finalName = baseName;
+    let suffix = 1;
+    while (usedNames.has(finalName.toLowerCase())) {
+      const tag = `_${suffix++}`;
+      finalName = `${baseName.slice(0, 31 - tag.length)}${tag}`;
+    }
+    usedNames.add(finalName.toLowerCase());
+    XLSX.utils.book_append_sheet(wb, ws, finalName);
+  }
+  return wb;
+}
+
+export function parseIvaWorkbook(
   workbook: XLSX.WorkBook,
   filename: string,
   periodKey: string,
@@ -2007,7 +2031,7 @@ function parseBaseTableroIsrSheet(
   };
 }
 
-function parseIsrWorkbook(
+export function parseIsrWorkbook(
   workbook: XLSX.WorkBook,
   filename: string,
   periodKey: string,

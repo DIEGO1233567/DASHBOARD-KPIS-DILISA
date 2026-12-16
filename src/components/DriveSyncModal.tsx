@@ -24,6 +24,7 @@ import {
   saveClientId,
   fetchGoogleUserInfo,
 } from '../utils/googleAuth';
+import { syncAllSubBoardsFromGoogleSheets } from '../utils/syncAllLinkedSheets';
 
 interface DriveSyncModalProps {
   isOpen: boolean;
@@ -156,14 +157,17 @@ export const DriveSyncModal: React.FC<DriveSyncModalProps> = ({
     setProgressMsg('Iniciando conexión con Google Drive...');
 
     try {
-      const result = await syncFromGoogleDrive(
-        urlInput.trim(),
-        activeToken.trim() || undefined,
-        (pct, msg) => {
-          setProgressPercent(pct);
-          setProgressMsg(msg);
-        }
-      );
+      const [result] = await Promise.all([
+        syncFromGoogleDrive(
+          urlInput.trim(),
+          activeToken.trim() || undefined,
+          (pct, msg) => {
+            setProgressPercent(pct);
+            setProgressMsg(msg);
+          }
+        ),
+        syncAllSubBoardsFromGoogleSheets(activeToken.trim() || undefined),
+      ]);
 
       const nowStr = new Date().toLocaleTimeString('es-MX', {
         hour: '2-digit',

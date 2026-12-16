@@ -32,6 +32,7 @@ import {
 } from './utils/driveSync';
 import { requestGoogleAccessToken } from './utils/googleAuth';
 import { loadRecordsFromStorage, saveRecordsToStorage } from './utils/dataStore';
+import { syncAllSubBoardsFromGoogleSheets } from './utils/syncAllLinkedSheets';
 import {
   LayoutDashboard,
   FileText,
@@ -203,8 +204,11 @@ export default function App() {
         setDriveConfig(updated);
         saveDriveConfig(updated);
 
-        // Immediately fetch live sheet data with the fresh access token
-        const result = await syncFromGoogleDrive(targetUrl, authRes.accessToken);
+        // Immediately fetch live sheet data for main dashboard AND all linked sub-boards in parallel
+        const [result] = await Promise.all([
+          syncFromGoogleDrive(targetUrl, authRes.accessToken),
+          syncAllSubBoardsFromGoogleSheets(authRes.accessToken),
+        ]);
         const nowStr = new Date().toLocaleTimeString('es-MX', {
           hour: '2-digit',
           minute: '2-digit',
@@ -226,7 +230,7 @@ export default function App() {
         saveRecordsToStorage(result.records, result.fileName);
 
         setSyncToast({
-          message: `¡Sesión iniciada como ${authRes.userInfo?.email || 'Google'}! Sincronizados ${result.records.length.toLocaleString('es-MX')} registros`,
+          message: `¡Sesión iniciada como ${authRes.userInfo?.email || 'Google'}! Tablero principal y hojas vinculadas sincronizados (${result.records.length.toLocaleString('es-MX')} registros)`,
           type: 'success',
         });
         setTimeout(() => setSyncToast(null), 5000);
@@ -285,7 +289,10 @@ export default function App() {
       const validAuth = await ensureValidGoogleToken({ allowInteractive: false });
       const activeToken = validAuth?.accessToken || latestCfg.accessToken || undefined;
 
-      const result = await syncFromGoogleDrive(targetUrl, activeToken);
+      const [result] = await Promise.all([
+        syncFromGoogleDrive(targetUrl, activeToken),
+        syncAllSubBoardsFromGoogleSheets(activeToken),
+      ]);
 
       const nowStr = new Date().toLocaleTimeString('es-MX', {
         hour: '2-digit',
@@ -309,7 +316,7 @@ export default function App() {
       saveRecordsToStorage(result.records, result.fileName);
 
       setSyncToast({
-        message: `¡Sincronización exitosa! Se actualizaron ${result.records.length.toLocaleString('es-MX')} registros desde "${result.fileName}" (${nowStr})`,
+        message: `¡Sincronización completa! Tablero principal y hojas vinculadas actualizados (${result.records.length.toLocaleString('es-MX')} registros, ${nowStr})`,
         type: 'success',
       });
       setTimeout(() => setSyncToast(null), 5000);
@@ -378,8 +385,11 @@ export default function App() {
       saveDriveConfig(updated);
 
       setIsDriveSyncing(true);
-      syncFromGoogleDrive(sheetParam, driveConfig.accessToken || undefined)
-        .then((res) => {
+      Promise.all([
+        syncFromGoogleDrive(sheetParam, driveConfig.accessToken || undefined),
+        syncAllSubBoardsFromGoogleSheets(driveConfig.accessToken || undefined),
+      ])
+        .then(([res]) => {
           setRecords(res.records);
           saveRecordsToStorage(res.records, res.fileName);
           const nowStr = new Date().toLocaleTimeString('es-MX', {

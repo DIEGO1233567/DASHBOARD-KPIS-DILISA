@@ -56,7 +56,19 @@ export const AsociadosMetricsCards: React.FC<AsociadosMetricsCardsProps> = ({
   // Areas, Contralores and Sociedades count
   const uniqueAreas = new Set(records.map(r => r.areaResponsable)).size;
   const uniqueContralores = new Set(records.map(r => r.contralor || r.responsable)).size;
-  const uniqueSociedades = new Set(records.map(r => r.soc).filter(Boolean)).size;
+  const uniqueSociedades = React.useMemo(() => {
+    const contralorNoSoc = new Map<string, number>();
+    records.forEach(r => {
+      const c = String(r.contralor || r.responsable || '').replace(/\s+/g, ' ').trim();
+      if (c && typeof r.noSociedades === 'number' && r.noSociedades > 0 && !contralorNoSoc.has(c)) {
+        contralorNoSoc.set(c, r.noSociedades);
+      }
+    });
+    if (contralorNoSoc.size > 0) {
+      return Array.from(contralorNoSoc.values()).reduce((sum, n) => sum + n, 0);
+    }
+    return new Set(records.map(r => r.soc).filter(s => Boolean(s) && s !== 'Sin Sociedad')).size;
+  }, [records]);
 
   // Deudores vs Acreedores
   const totalDeudores = records.filter(r => r.tipo === 'Deudor').length;

@@ -22,7 +22,8 @@ import {
   HelpCircle,
   ExternalLink,
   Link2,
-  Database,
+  Receipt,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { LIGADO_SOCIEDADES_DATA, LigadoSociedadRow } from '../data/ligadoContElectData';
 import { RegistroControl } from '../types';
@@ -43,7 +44,7 @@ import type { IsrPeriodOverrideData, IvaPeriodOverrideData } from '../types/kpiD
 import InterempresasApp from '../interempresas-app/App';
 import AsociadosApp from '../asociados-app/App';
 
-export type DashboardTab = 'indice' | 'pagos-anticipados' | 'interempresas' | 'asociados' | 'cuentas-mayor' | 'imss' | 'aclaraciones';
+export type DashboardTab = 'indice' | 'iva' | 'isr' | 'pagos-anticipados' | 'interempresas' | 'asociados' | 'cuentas-mayor' | 'imss' | 'aclaraciones';
 
 interface Tablero1ViewProps {
   selectedArea: string;
@@ -58,13 +59,7 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
   selectedArea,
   onSelectArea,
 }) => {
-  const { dbState, openUploadModal } = useKpiDatabase();
-  const dbSavedPeriodsCount = useMemo(
-    () =>
-      Object.keys(dbState.kpis['rubro-iva']?.periods || {}).length +
-      Object.keys(dbState.kpis['rubro-isr']?.periods || {}).length,
-    [dbState.kpis]
-  );
+  const { dbState } = useKpiDatabase();
   // Normalizador de texto para búsquedas y comparaciones sin acentos
   const normalize = (str: string) =>
     str.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
@@ -345,11 +340,17 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
     const liveIsrKpi = isrAcum?.kpi ?? isrAcum?.contralorTotal?.kpi ?? isrAcum?.sociedadTotal?.kpi ?? isrAcum?.meta?.kpiSummary;
 
     return indexRubros.map((r) => {
-      if (r.id === 'rubro-iva' && typeof liveIvaKpi === 'number' && Number.isFinite(liveIvaKpi)) {
-        return { ...r, kpi: liveIvaKpi };
+      if (r.id === 'rubro-iva') {
+        return {
+          ...r,
+          kpi: typeof liveIvaKpi === 'number' && Number.isFinite(liveIvaKpi) ? liveIvaKpi : 0,
+        };
       }
-      if (r.id === 'rubro-isr' && typeof liveIsrKpi === 'number' && Number.isFinite(liveIsrKpi)) {
-        return { ...r, kpi: liveIsrKpi };
+      if (r.id === 'rubro-isr') {
+        return {
+          ...r,
+          kpi: typeof liveIsrKpi === 'number' && Number.isFinite(liveIsrKpi) ? liveIsrKpi : 0,
+        };
       }
       return r;
     });
@@ -427,6 +428,42 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
             </button>
 
             <span className="w-px h-5 bg-slate-300 mx-0.5 hidden sm:inline" />
+
+            {/* 4. IVA */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveDashboardTab('iva');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black transition-all cursor-pointer shadow-xs relative ${
+                activeDashboardTab === 'iva'
+                  ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
+              }`}
+              title="Pestaña: 4. IVA"
+            >
+              <Receipt className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeDashboardTab === 'iva' ? 'text-amber-300' : 'text-rose-600'}`} />
+              <span>4. IVA</span>
+            </button>
+
+            {/* 5. ISR */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveDashboardTab('isr');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black transition-all cursor-pointer shadow-xs relative ${
+                activeDashboardTab === 'isr'
+                  ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
+              }`}
+              title="Pestaña: 5. ISR"
+            >
+              <FileSpreadsheet className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeDashboardTab === 'isr' ? 'text-amber-300' : 'text-indigo-600'}`} />
+              <span>5. ISR</span>
+            </button>
 
             {/* 6. IMSS, SAR E INFONAVIT */}
             <button
@@ -521,22 +558,6 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
 
           {/* Botones de acción derecha */}
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => openUploadModal('rubro-iva', 'acumulado')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black text-white bg-[#8A185B] hover:bg-[#661144] border border-pink-300/60 border-b-2 border-b-[#E86C1D] transition-all cursor-pointer shadow-xs active:scale-95"
-              title="Abrir Base de Datos de IVA e ISR para subir o actualizar información desde Excel"
-            >
-              <Database className="w-3.5 h-3.5 text-amber-300" />
-              <span className="hidden md:inline">Base de Datos (IVA / ISR)</span>
-              <span className="md:hidden">BD IVA/ISR</span>
-              {dbSavedPeriodsCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-[#E86C1D] text-white text-[10px] font-black">
-                  {dbSavedPeriodsCount}
-                </span>
-              )}
-            </button>
-
             {activeDashboardTab !== 'indice' ? (
               <button
                 type="button"
@@ -561,7 +582,47 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
         </div>
       </header>
 
-      {/* Vistas de las Pestañas Adicionales con leyenda EN PROCESO */}
+      {/* Vistas de las Pestañas Adicionales */}
+      {activeDashboardTab === 'iva' && (
+        <section className="animate-in fade-in duration-200 space-y-3">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setActiveDashboardTab('indice')}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black bg-white hover:bg-pink-50 text-[#8A185B] border border-pink-200 shadow-2xs transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Volver al Índice General</span>
+            </button>
+          </div>
+          <IvaReport
+            rubroNumero={getRubroNumber('rubro-iva', 4)}
+            totalRubros={totalRubrosCount}
+            onVolver={() => setActiveDashboardTab('indice')}
+          />
+        </section>
+      )}
+
+      {activeDashboardTab === 'isr' && (
+        <section className="animate-in fade-in duration-200 space-y-3">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setActiveDashboardTab('indice')}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black bg-white hover:bg-pink-50 text-[#8A185B] border border-pink-200 shadow-2xs transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Volver al Índice General</span>
+            </button>
+          </div>
+          <IsrReport
+            rubroNumero={getRubroNumber('rubro-isr', 5)}
+            totalRubros={totalRubrosCount}
+            onVolver={() => setActiveDashboardTab('indice')}
+          />
+        </section>
+      )}
+
       {activeDashboardTab === 'imss' && (
         <section className="animate-in fade-in duration-200">
           <RubroEnProcesoView

@@ -1674,6 +1674,7 @@ export interface AsociadosColumnMapping {
   noAsocCol: string;
   promedioFinalCol?: string;
   socCol: string;
+  noSociedadesCol?: string;
   nombreSociedadCol?: string;
   tipoCol?: string;
   periodoCol?: string;
@@ -1844,6 +1845,38 @@ export function detectAsociadosColumns(headers: string[]): AsociadosColumnMappin
     'Total Partidas'
   ], nonBucketHeaders) || nonBucketHeaders.find(h => norm(h) === 'partidas' || norm(h) === 'partida');
 
+  const isNoSociedadesCountCol = (h: string) => {
+    const n = norm(h);
+    return (
+      n === 'nosociedades' ||
+      n === 'nosociedad' ||
+      n === 'nodessociedades' ||
+      n === 'nodesociedades' ||
+      n === 'numerosociedades' ||
+      n === 'numerodesociedades' ||
+      n === 'numsociedades' ||
+      n === 'cantidadsociedades' ||
+      n === 'cantidaddesociedades' ||
+      n === 'totalsociedades'
+    );
+  };
+
+  const noSociedadesCol =
+    headers.find(h => isNoSociedadesCountCol(h)) ||
+    findMatch([
+      'No. Sociedades',
+      'No Sociedades',
+      'N° Sociedades',
+      'No. de Sociedades',
+      'Num. Sociedades',
+      'Numero de Sociedades',
+      'Cantidad de Sociedades',
+      'Total Sociedades'
+    ]) ||
+    '';
+
+  const nonCountSocHeaders = headers.filter(h => !isNoSociedadesCountCol(h));
+
   const socCol =
     findMatch([
       'Soc',
@@ -1852,12 +1885,13 @@ export function detectAsociadosColumns(headers: string[]): AsociadosColumnMappin
       'SOCIEDAD',
       'Sociedades',
       'SOCIEDADES',
-      'No. Soc',
-      'Num Soc',
       'Empresa',
       'Compania',
       'Bukrs'
-    ]) || headers.find(h => norm(h) === 'soc' || norm(h) === 'sociedad' || norm(h) === 'sociedades') || headers.find(h => norm(h).includes('sociedad') && !norm(h).includes('nombre')) || 'Soc';
+    ], nonCountSocHeaders) ||
+    nonCountSocHeaders.find(h => norm(h) === 'soc' || norm(h) === 'sociedad' || norm(h) === 'sociedades') ||
+    nonCountSocHeaders.find(h => norm(h).includes('sociedad') && !norm(h).includes('nombre')) ||
+    'Soc';
 
   const nombreSociedadCol =
     findMatch([
@@ -2121,6 +2155,7 @@ export function transformRawDataToAsociados(
   const noAsocCol = mapping.noAsocCol;
   const promCol = mapping.promedioFinalCol;
   const socCol = mapping.socCol;
+  const noSociedadesCol = mapping.noSociedadesCol;
   const nombreSociedadCol = mapping.nombreSociedadCol;
   const tipoCol = mapping.tipoCol;
   const periodoCol = mapping.periodoCol;
@@ -2176,6 +2211,18 @@ export function transformRawDataToAsociados(
     const rawNoAsoc = noAsocCol ? row[noAsocCol] : row['No. asoc.'] || row['No. asoc'] || row['No asoc'] || row['NO. ASOC.'];
     const rawProm = promCol ? row[promCol] : row['Promedio Final'] || row['Promedio'];
     const rawSoc = socCol ? row[socCol] : row['Soc'] || row['SOC'] || row['Sociedad'] || row['SOCIEDAD'] || row['Sociedades'] || row['SOCIEDADES'];
+    let rawNoSociedades = noSociedadesCol ? row[noSociedadesCol] : undefined;
+    if (rawNoSociedades === undefined || rawNoSociedades === null || rawNoSociedades === '') {
+      rawNoSociedades =
+        row['No. Sociedades'] ??
+        row['No Sociedades'] ??
+        row['N° Sociedades'] ??
+        row['No. de Sociedades'] ??
+        row['NO. SOCIEDADES'] ??
+        row['NO SOCIEDADES'] ??
+        row['Num. Sociedades'] ??
+        row['Numero de Sociedades'];
+    }
     const rawNombreSociedad = (nombreSociedadCol && nombreSociedadCol !== socCol ? row[nombreSociedadCol] : undefined) ?? row['Nombre Sociedad'] ?? row['NOMBRE SOCIEDAD'] ?? row['Nombre de Sociedad'] ?? row['SOC NOMBRE'] ?? row['Soc Nombre'];
     const rawTipo = tipoCol ? row[tipoCol] : row['TIPO'] || row['Tipo'];
     const rawPeriodo = periodoCol ? row[periodoCol] : row['Periodo'] || row['PERIODO'];
@@ -2369,6 +2416,7 @@ export function transformRawDataToAsociados(
       ? row[mapping.calificacionMenor30Col]
       : row['Calificación Menor a 30 días'] ?? row['Calificacion Menor a 30 dias'];
     const parsedCalifMenor30 = parseKpiNumber(rawCalifMenor30);
+    const parsedNoSociedades = parseKpiNumber(rawNoSociedades);
 
     result.push({
       id: idx + 1,
@@ -2378,6 +2426,7 @@ export function transformRawDataToAsociados(
       noAsoc: rawNoAsoc !== undefined && rawNoAsoc !== null ? String(rawNoAsoc).trim() : '',
       promedioFinal: parsedProm,
       soc: socName,
+      noSociedades: parsedNoSociedades !== undefined && parsedNoSociedades > 0 ? Math.round(parsedNoSociedades) : undefined,
       nombreSociedad: nombreSocVal,
       tipo,
       periodo: periodoVal,
@@ -2488,6 +2537,8 @@ export function computeAreaResponsableSummary(
       soc: string;
       nombreSociedad?: string;
       contraloresSet: Set<string>;
+      contralorNoSocMap: Map<string, number>;
+      explicitNoSociedades?: number;
       asociados: { 
         noAsoc: string | number; 
         promedioFinal: number; 
@@ -2548,6 +2599,8 @@ export function computeAreaResponsableSummary(
         soc: displaySoc,
         nombreSociedad,
         contraloresSet: new Set<string>(),
+        contralorNoSocMap: new Map<string, number>(),
+        explicitNoSociedades: undefined,
         asociados: [],
         totalKpi: 0,
         kpiCount: 0,
@@ -2563,6 +2616,14 @@ export function computeAreaResponsableSummary(
     }
 
     const group = map.get(key)!;
+    if (typeof r.noSociedades === 'number' && r.noSociedades > 0) {
+      if (group.explicitNoSociedades === undefined) {
+        group.explicitNoSociedades = r.noSociedades;
+      }
+      if (!group.contralorNoSocMap.has(contralor)) {
+        group.contralorNoSocMap.set(contralor, r.noSociedades);
+      }
+    }
     if (nombreSociedad && !group.nombreSociedad) {
       group.nombreSociedad = nombreSociedad;
       if (groupBy === 'areaSociedad') {
@@ -2645,7 +2706,16 @@ export function computeAreaResponsableSummary(
       const k = normalizeSociedadKey(a.soc);
       if (k) uniqueSocSet.add(k);
     });
-    const numSociedades = uniqueSocSet.size;
+    let numSociedades = uniqueSocSet.size;
+    if (groupBy === 'contralor' || groupBy === 'ambos') {
+      if (value.explicitNoSociedades !== undefined) {
+        numSociedades = value.explicitNoSociedades;
+      }
+    } else if (groupBy === 'area') {
+      if (value.contralorNoSocMap.size > 0) {
+        numSociedades = Array.from(value.contralorNoSocMap.values()).reduce((sum, n) => sum + n, 0);
+      }
+    }
     const sociedadesList = Array.from(uniqueSocSet);
 
     // KPI a 1 decimal (redondeo de 5 para arriba y de 5 para abajo), sin contar filas con KPI vacío o 0
@@ -2705,6 +2775,8 @@ export function computeAreaContralorSocSummary(
       soc: string;
       nombreSociedad?: string;
       contraloresSet: Set<string>;
+      contralorNoSocMap: Map<string, number>;
+      explicitNoSociedades?: number;
       sociedadesSet: Set<string>;
       asociadosSet: Set<string>;
       deudoresCount: number;
@@ -2761,6 +2833,8 @@ export function computeAreaContralorSocSummary(
         soc: displaySoc,
         nombreSociedad,
         contraloresSet: new Set<string>(),
+        contralorNoSocMap: new Map<string, number>(),
+        explicitNoSociedades: undefined,
         sociedadesSet: new Set<string>(),
         asociadosSet: new Set<string>(),
         deudoresCount: 0,
@@ -2782,6 +2856,14 @@ export function computeAreaContralorSocSummary(
     }
 
     const group = map.get(key)!;
+    if (typeof r.noSociedades === 'number' && r.noSociedades > 0) {
+      if (group.explicitNoSociedades === undefined) {
+        group.explicitNoSociedades = r.noSociedades;
+      }
+      if (!group.contralorNoSocMap.has(contralor)) {
+        group.contralorNoSocMap.set(contralor, r.noSociedades);
+      }
+    }
     if (nombreSociedad && !group.nombreSociedad) {
       group.nombreSociedad = nombreSociedad;
       if (groupBy === 'areaSociedad') {
@@ -2870,7 +2952,16 @@ export function computeAreaContralorSocSummary(
       ? roundKpiToOneDecimal(val.kpiTotalSum / val.kpiTotalCount) 
       : 0;
 
-    const numSociedades = val.sociedadesSet.size;
+    let numSociedades = val.sociedadesSet.size;
+    if (groupBy === 'contralor' || groupBy === 'ambos') {
+      if (val.explicitNoSociedades !== undefined) {
+        numSociedades = val.explicitNoSociedades;
+      }
+    } else if (groupBy === 'area') {
+      if (val.contralorNoSocMap.size > 0) {
+        numSociedades = Array.from(val.contralorNoSocMap.values()).reduce((sum, n) => sum + n, 0);
+      }
+    }
     const numAsociados = val.asociadosSet.size > 0 ? val.asociadosSet.size : val.totalCount;
 
     const contralorLabel =
@@ -3133,6 +3224,7 @@ export function computeAreaAntiguedadSummary(
     string,
     {
       areaResponsable: string;
+      contralorNoSocMap: Map<string, number>;
       sociedadesSet: Set<string>;
       asociadosSet: Set<string>;
       partidasMenor90: number;
@@ -3146,9 +3238,11 @@ export function computeAreaAntiguedadSummary(
 
   for (const r of records) {
     const area = String(r.areaResponsable || 'Sin Área').trim();
+    const contralor = String(r.contralor || r.responsable || 'Sin Contralor').replace(/\s+/g, ' ').trim();
     if (!map.has(area)) {
       map.set(area, {
         areaResponsable: area,
+        contralorNoSocMap: new Map<string, number>(),
         sociedadesSet: new Set<string>(),
         asociadosSet: new Set<string>(),
         partidasMenor90: 0,
@@ -3161,6 +3255,9 @@ export function computeAreaAntiguedadSummary(
     }
 
     const group = map.get(area)!;
+    if (typeof r.noSociedades === 'number' && r.noSociedades > 0 && !group.contralorNoSocMap.has(contralor)) {
+      group.contralorNoSocMap.set(contralor, r.noSociedades);
+    }
     if (r.soc) {
       const sKey = normalizeSociedadKey(r.soc);
       if (sKey) group.sociedadesSet.add(sKey);
@@ -3189,11 +3286,14 @@ export function computeAreaAntiguedadSummary(
     const totalImporte = val.saldoMenor90 + val.saldoMayor90;
     const kpiProm = val.kpiCount > 0 ? roundKpiToOneDecimal(val.kpiSum / val.kpiCount) : 0;
     const numAsociados = val.asociadosSet.size > 0 ? val.asociadosSet.size : totalPartidas;
+    const numSociedades = val.contralorNoSocMap.size > 0
+      ? Array.from(val.contralorNoSocMap.values()).reduce((sum, n) => sum + n, 0)
+      : (val.sociedadesSet.size || 1);
 
     result.push({
       id: key,
       areaResponsable: val.areaResponsable,
-      numSociedades: val.sociedadesSet.size || 1,
+      numSociedades,
       sociedadesList: Array.from(val.sociedadesSet),
       numAsociados,
       asociadosList: Array.from(val.asociadosSet),
@@ -3358,6 +3458,8 @@ export function computeContralorGeneralSummary(
     string,
     {
       contralor: string;
+      explicitNoSociedades?: number;
+      contralorNoSocMap: Map<string, number>;
       sociedadesSet: Set<string>;
       asociadosSet: Set<string>;
       asociadosCount: number;
@@ -3371,13 +3473,16 @@ export function computeContralorGeneralSummary(
   >();
 
   for (const r of records) {
+    const contralorName = String(r.contralor || r.responsable || 'Sin Contralor').replace(/\s+/g, ' ').trim();
     const key = groupBy === 'area'
       ? String(r.areaResponsable || 'Sin Área').trim()
-      : String(r.contralor || r.responsable || 'Sin Contralor').trim();
+      : contralorName;
 
     if (!map.has(key)) {
       map.set(key, {
         contralor: key,
+        explicitNoSociedades: undefined,
+        contralorNoSocMap: new Map<string, number>(),
         sociedadesSet: new Set<string>(),
         asociadosSet: new Set<string>(),
         asociadosCount: 0,
@@ -3392,6 +3497,14 @@ export function computeContralorGeneralSummary(
 
     const group = map.get(key)!;
     group.recordsCount += 1;
+    if (typeof r.noSociedades === 'number' && r.noSociedades > 0) {
+      if (group.explicitNoSociedades === undefined) {
+        group.explicitNoSociedades = r.noSociedades;
+      }
+      if (!group.contralorNoSocMap.has(contralorName)) {
+        group.contralorNoSocMap.set(contralorName, r.noSociedades);
+      }
+    }
     if (r.soc) {
       const sKey = normalizeSociedadKey(r.soc);
       if (sKey) group.sociedadesSet.add(sKey);
@@ -3444,8 +3557,12 @@ export function computeContralorGeneralSummary(
 
   map.forEach((val, key) => {
     const kpiProm = val.kpiCount > 0 ? roundKpiToOneDecimal(val.kpiSum / val.kpiCount) : 0;
-    // Conteo de asociados y sociedades únicos sin duplicados
-    const numSociedades = val.sociedadesSet.size;
+    // Toma el valor de No. Sociedades de la primera fila del contralor si está disponible
+    const numSociedades = groupBy === 'area'
+      ? (val.contralorNoSocMap.size > 0
+          ? Array.from(val.contralorNoSocMap.values()).reduce((sum, n) => sum + n, 0)
+          : val.sociedadesSet.size)
+      : (val.explicitNoSociedades ?? val.sociedadesSet.size);
     const numAsociados = val.asociadosSet.size > 0 ? val.asociadosSet.size : val.recordsCount;
 
     result.push({
@@ -3475,6 +3592,8 @@ export function computeContralorAntiguedadSummary(
     string,
     {
       contralor: string;
+      explicitNoSociedades?: number;
+      contralorNoSocMap: Map<string, number>;
       sociedadesSet: Set<string>;
       asociadosSet: Set<string>;
       asociadosCount: number;
@@ -3494,13 +3613,16 @@ export function computeContralorAntiguedadSummary(
   >();
 
   for (const r of records) {
+    const contralorName = String(r.contralor || r.responsable || 'Sin Contralor').replace(/\s+/g, ' ').trim();
     const key = groupBy === 'area'
       ? String(r.areaResponsable || 'Sin Área').trim()
-      : String(r.contralor || r.responsable || 'Sin Contralor').trim();
+      : contralorName;
 
     if (!map.has(key)) {
       map.set(key, {
         contralor: key,
+        explicitNoSociedades: undefined,
+        contralorNoSocMap: new Map<string, number>(),
         sociedadesSet: new Set<string>(),
         asociadosSet: new Set<string>(),
         asociadosCount: 0,
@@ -3521,6 +3643,14 @@ export function computeContralorAntiguedadSummary(
 
     const group = map.get(key)!;
     group.recordsCount += 1;
+    if (typeof r.noSociedades === 'number' && r.noSociedades > 0) {
+      if (group.explicitNoSociedades === undefined) {
+        group.explicitNoSociedades = r.noSociedades;
+      }
+      if (!group.contralorNoSocMap.has(contralorName)) {
+        group.contralorNoSocMap.set(contralorName, r.noSociedades);
+      }
+    }
     const socKey = normalizeSociedadKey(r.soc);
     if (socKey) group.sociedadesSet.add(socKey);
 
@@ -3574,8 +3704,11 @@ export function computeContralorAntiguedadSummary(
   const result: import('../types').ContralorAntiguedadSummary[] = [];
 
   map.forEach((val, key) => {
-    // Conteo de asociados y sociedades únicos usando Set (igual a como se cuentan las sociedades)
-    const numSociedades = val.sociedadesSet.size;
+    const numSociedades = groupBy === 'area'
+      ? (val.contralorNoSocMap.size > 0
+          ? Array.from(val.contralorNoSocMap.values()).reduce((sum, n) => sum + n, 0)
+          : val.sociedadesSet.size)
+      : (val.explicitNoSociedades ?? val.sociedadesSet.size);
     const numAsociados = val.asociadosSet.size > 0 ? val.asociadosSet.size : val.recordsCount;
     const asocMenorCount = val.asociadosMenor90Set.size > 0 
       ? val.asociadosMenor90Set.size 

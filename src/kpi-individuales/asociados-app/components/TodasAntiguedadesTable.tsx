@@ -9,8 +9,6 @@ import {
   Copy,
   Check,
   Layers,
-  ChevronDown,
-  ChevronRight,
   Clock,
   Calendar,
   Filter,
@@ -141,7 +139,6 @@ export const TodasAntiguedadesTable: React.FC<TodasAntiguedadesTableProps> = ({
   const [selectedAreas, setSelectedAreas] = useState<string[]>([]);
   const [sortField, setSortField] = useState<SortField>('total');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
-  const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const isSaldo = metricMode === 'saldo';
@@ -346,6 +343,8 @@ export const TodasAntiguedadesTable: React.FC<TodasAntiguedadesTableProps> = ({
       {
         areaResponsable?: string;
         contralor?: string;
+        explicitNoSociedades?: number;
+        contralorNoSocMap: Map<string, number>;
         sociedadesSet: Set<string>;
         asociadosSet: Set<string>;
         subSet: Set<string>;
@@ -365,7 +364,7 @@ export const TodasAntiguedadesTable: React.FC<TodasAntiguedadesTableProps> = ({
 
     for (const r of filtered) {
       const a = String(r.areaResponsable || 'Sin Área').trim();
-      const c = String(r.contralor || r.responsable || 'Sin Contralor').trim();
+      const c = String(r.contralor || r.responsable || 'Sin Contralor').replace(/\s+/g, ' ').trim();
       const key =
         groupMode === 'contralor'
           ? c
@@ -377,6 +376,8 @@ export const TodasAntiguedadesTable: React.FC<TodasAntiguedadesTableProps> = ({
         map.set(key, {
           areaResponsable: groupMode !== 'contralor' ? a : undefined,
           contralor: groupMode !== 'area' ? c : undefined,
+          explicitNoSociedades: undefined,
+          contralorNoSocMap: new Map<string, number>(),
           sociedadesSet: new Set<string>(),
           asociadosSet: new Set<string>(),
           subSet: new Set<string>(),
@@ -396,6 +397,14 @@ export const TodasAntiguedadesTable: React.FC<TodasAntiguedadesTableProps> = ({
 
       const g = map.get(key)!;
       g.recordsCount++;
+      if (typeof r.noSociedades === 'number' && r.noSociedades > 0) {
+        if (g.explicitNoSociedades === undefined) {
+          g.explicitNoSociedades = r.noSociedades;
+        }
+        if (!g.contralorNoSocMap.has(c)) {
+          g.contralorNoSocMap.set(c, r.noSociedades);
+        }
+      }
 
       const socKey = normalizeSociedadKey(r.soc);
       if (socKey) g.sociedadesSet.add(socKey);
@@ -442,11 +451,18 @@ export const TodasAntiguedadesTable: React.FC<TodasAntiguedadesTableProps> = ({
       const kpiProm =
         val.kpiCount > 0 ? Number((val.kpiSum / val.kpiCount).toFixed(1)) : 0;
 
+      const numSociedades =
+        groupMode === 'area'
+          ? (val.contralorNoSocMap.size > 0
+              ? Array.from(val.contralorNoSocMap.values()).reduce((sum, n) => sum + n, 0)
+              : val.sociedadesSet.size || 1)
+          : (val.explicitNoSociedades ?? (val.sociedadesSet.size || 1));
+
       res.push({
         id: key,
         areaResponsable: val.areaResponsable,
         contralor: val.contralor,
-        numSociedades: val.sociedadesSet.size || 1,
+        numSociedades,
         sociedadesList: Array.from(val.sociedadesSet),
         numAsociados: val.asociadosSet.size || val.recordsCount,
         asociadosList: Array.from(val.asociadosSet),
@@ -593,8 +609,9 @@ export const TodasAntiguedadesTable: React.FC<TodasAntiguedadesTableProps> = ({
       }
     });
 
+    const hasExplicitNoSoc = records.some(r => typeof r.noSociedades === 'number' && r.noSociedades > 0);
     const totalSociedades =
-      uniqueSocSet.size > 0
+      !hasExplicitNoSoc && uniqueSocSet.size > 0
         ? uniqueSocSet.size
         : sortedData.reduce((acc, s) => acc + s.numSociedades, 0);
     const totalAsociados =
@@ -1671,43 +1688,24 @@ export const TodasAntiguedadesTable: React.FC<TodasAntiguedadesTableProps> = ({
               </tr>
             ) : (
               sortedData.map((row, idx) => {
-                const isExpanded = expandedRowId === row.id;
                 return (
-                  <React.Fragment key={row.id}>
-                    <tr
-                      onClick={() =>
-                        setExpandedRowId(isExpanded ? null : row.id)
-                      }
-                      className={`transition-colors cursor-pointer ${
-                        idx % 2 === 0 ? 'bg-white' : 'bg-[#FFFBFD]'
-                      } hover:bg-pink-50/70`}
-                    >
-                      {showAreaCol && (
-                        <td className="py-3.5 px-4 font-bold text-slate-900">
-                          <div className="flex items-center gap-2">
-                            {isExpanded ? (
-                              <ChevronDown className="w-4 h-4 text-[#8A185B] shrink-0" />
-                            ) : (
-                              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                            )}
-                            <span>{row.areaResponsable}</span>
-                          </div>
-                        </td>
-                      )}
+                  <tr
+                    key={row.id}
+                    className={`transition-colors ${
+                      idx % 2 === 0 ? 'bg-white' : 'bg-[#FFFBFD]'
+                    } hover:bg-pink-50/70`}
+                  >
+                    {showAreaCol && (
+                      <td className="py-3.5 px-4 font-bold text-slate-900">
+                        <span>{row.areaResponsable}</span>
+                      </td>
+                    )}
 
-                      {showContralorCol && (
-                        <td className="py-3.5 px-4 font-bold text-slate-800">
-                          <div className="flex items-center gap-2">
-                            {!showAreaCol &&
-                              (isExpanded ? (
-                                <ChevronDown className="w-4 h-4 text-[#8A185B] shrink-0" />
-                              ) : (
-                                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                              ))}
-                            <span>{row.contralor}</span>
-                          </div>
-                        </td>
-                      )}
+                    {showContralorCol && (
+                      <td className="py-3.5 px-4 font-bold text-slate-800">
+                        <span>{row.contralor}</span>
+                      </td>
+                    )}
 
                       {isColVisible('numSociedades') && (
                         <td className="py-3.5 px-3 text-center">
@@ -1800,141 +1798,6 @@ export const TodasAntiguedadesTable: React.FC<TodasAntiguedadesTableProps> = ({
                         </td>
                       )}
                     </tr>
-
-                    {/* Expanded Detail Row showing both Saldo and Partidas for all 4 buckets + Sociedades */}
-                    {isExpanded && (
-                      <tr className="bg-pink-50/40 border-b border-pink-200">
-                        <td
-                          colSpan={Math.max(activeColCount, 1)}
-                          className="p-4 sm:p-5"
-                        >
-                          <div className="bg-white rounded-xl p-4 border border-pink-200 shadow-2xs space-y-4">
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-pink-100 pb-2.5">
-                              <div className="text-xs font-black text-[#8A185B] uppercase tracking-wider">
-                                Detalle Completo de Antigüedades (Saldos y Partidas) •{' '}
-                                {row.areaResponsable || row.contralor}
-                              </div>
-                              <div className="text-xs font-bold text-slate-500">
-                                {row.numSociedades} sociedades • {row.numAsociados} asociados
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                              <div className="p-3 rounded-xl bg-sky-50/60 border border-sky-200">
-                                <div className="text-[11px] font-black text-sky-900 uppercase">
-                                  Menor a 90 días
-                                </div>
-                                <div className="mt-1 flex items-baseline justify-between">
-                                  <span className="text-xs text-slate-600 font-semibold">
-                                    Saldo ($k):
-                                  </span>
-                                  <FormattedAmount
-                                    amount={row.saldoMenor90}
-                                    className="text-sm font-black font-mono text-sky-950"
-                                  />
-                                </div>
-                                <div className="flex items-baseline justify-between mt-0.5">
-                                  <span className="text-xs text-slate-600 font-semibold">
-                                    Partidas Menor a 90 días:
-                                  </span>
-                                  <span className="text-sm font-black font-mono text-sky-900">
-                                    {row.partidasMenor90.toLocaleString('es-MX')}
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200">
-                                <div className="text-[11px] font-black text-indigo-900 uppercase">
-                                  91-120 / Menor 120 días
-                                </div>
-                                <div className="mt-1 flex items-baseline justify-between">
-                                  <span className="text-xs text-slate-600 font-semibold">
-                                    Saldo ($k):
-                                  </span>
-                                  <FormattedAmount
-                                    amount={row.saldoMenor120}
-                                    className="text-sm font-black font-mono text-indigo-950"
-                                  />
-                                </div>
-                                <div className="flex items-baseline justify-between mt-0.5">
-                                  <span className="text-xs text-slate-600 font-semibold">
-                                    Partidas 91-120 días:
-                                  </span>
-                                  <span className="text-sm font-black font-mono text-indigo-900">
-                                    {row.partidasMenor120.toLocaleString('es-MX')}
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-200">
-                                <div className="text-[11px] font-black text-amber-900 uppercase">
-                                  121-180 / Menor a 180 días
-                                </div>
-                                <div className="mt-1 flex items-baseline justify-between">
-                                  <span className="text-xs text-slate-600 font-semibold">
-                                    Saldo ($k):
-                                  </span>
-                                  <FormattedAmount
-                                    amount={row.saldoMenor180}
-                                    className="text-sm font-black font-mono text-amber-950"
-                                  />
-                                </div>
-                                <div className="flex items-baseline justify-between mt-0.5">
-                                  <span className="text-xs text-slate-600 font-semibold">
-                                    Partidas 121-180 días:
-                                  </span>
-                                  <span className="text-sm font-black font-mono text-amber-900">
-                                    {row.partidasMenor180.toLocaleString('es-MX')}
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="p-3 rounded-xl bg-rose-50/60 border border-rose-200">
-                                <div className="text-[11px] font-black text-rose-900 uppercase">
-                                  Mayor a 180 días
-                                </div>
-                                <div className="mt-1 flex items-baseline justify-between">
-                                  <span className="text-xs text-slate-600 font-semibold">
-                                    Saldo ($k):
-                                  </span>
-                                  <FormattedAmount
-                                    amount={row.saldoMayor180}
-                                    className="text-sm font-black font-mono text-rose-950"
-                                  />
-                                </div>
-                                <div className="flex items-baseline justify-between mt-0.5">
-                                  <span className="text-xs text-slate-600 font-semibold">
-                                    Partidas mayor a 180 días:
-                                  </span>
-                                  <span className="text-sm font-black font-mono text-rose-900">
-                                    {row.partidasMayor180.toLocaleString('es-MX')}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-
-                            {row.sociedadesList.length > 0 && (
-                              <div>
-                                <div className="text-[11px] font-bold text-slate-500 uppercase mb-1.5">
-                                  Sociedades Incluidas ({row.sociedadesList.length}):
-                                </div>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {row.sociedadesList.map(soc => (
-                                    <span
-                                      key={soc}
-                                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-pink-50 text-[#8A185B] border border-pink-200"
-                                    >
-                                      {soc}
-                                    </span>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </React.Fragment>
                 );
               })
             )}

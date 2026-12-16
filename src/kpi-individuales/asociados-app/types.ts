@@ -6,6 +6,7 @@ export interface AsociadoRecord {
   noAsoc: string | number;  // Columna 'No. asoc.'
   promedioFinal: number;    // Columna 'Promedio Final'
   soc: string;              // Columna 'Soc' o 'Sociedad'
+  noSociedades?: number;    // Columna 'No. Sociedades' (conteo asignado al contralor)
   nombreSociedad?: string;  // Columna 'Nombre Sociedad'
   tipo: 'Deudor' | 'Acreedor'; // Columna 'TIPO'
   periodo: string;          // Columna 'Periodo' (ej. P06 - Junio 2026)

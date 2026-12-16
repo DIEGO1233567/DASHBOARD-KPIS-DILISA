@@ -8,9 +8,7 @@ import {
   Download, 
   Copy, 
   Check, 
-  Layers, 
-  ChevronDown, 
-  ChevronRight, 
+  Layers,
   Clock, 
   AlertTriangle, 
   CheckCircle2, 
@@ -152,7 +150,6 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
   const [selectedAreas, setSelectedAreas] = useState<string[]>([]);
   const [sortField, setSortField] = useState<SortField>('kpiProm');
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
-  const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   // Unique list of Contralores from records
@@ -218,6 +215,7 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
       // Group by Contralor
       const map = new Map<string, {
         contralor: string;
+        explicitNoSociedades?: number;
         sociedadesSet: Set<string>;
         areasSet: Set<string>;
         partidasMenor90: number;
@@ -229,10 +227,11 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
       }>();
 
       for (const r of filtered) {
-        const c = String(r.contralor || r.responsable || 'Sin Contralor').trim();
+        const c = String(r.contralor || r.responsable || 'Sin Contralor').replace(/\s+/g, ' ').trim();
         if (!map.has(c)) {
           map.set(c, {
             contralor: c,
+            explicitNoSociedades: undefined,
             sociedadesSet: new Set<string>(),
             areasSet: new Set<string>(),
             partidasMenor90: 0,
@@ -244,6 +243,9 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
           });
         }
         const g = map.get(c)!;
+        if (g.explicitNoSociedades === undefined && typeof r.noSociedades === 'number' && r.noSociedades > 0) {
+          g.explicitNoSociedades = r.noSociedades;
+        }
         if (r.soc) g.sociedadesSet.add(r.soc);
         if (r.areaResponsable) g.areasSet.add(r.areaResponsable);
         g.partidasMenor90 += r.partidasMenor90 || 0;
@@ -268,7 +270,7 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
         res.push({
           id: key,
           contralor: val.contralor,
-          numSociedades: val.sociedadesSet.size || 1,
+          numSociedades: val.explicitNoSociedades ?? (val.sociedadesSet.size || 1),
           sociedadesList: Array.from(val.sociedadesSet),
           subList: Array.from(val.areasSet),
           partidasMenor90: val.partidasMenor90,
@@ -286,6 +288,7 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
       const map = new Map<string, {
         areaResponsable: string;
         contralor: string;
+        explicitNoSociedades?: number;
         sociedadesSet: Set<string>;
         partidasMenor90: number;
         saldoMenor90: number;
@@ -297,12 +300,13 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
 
       for (const r of filtered) {
         const a = String(r.areaResponsable || 'Sin Área').trim();
-        const c = String(r.contralor || r.responsable || 'Sin Contralor').trim();
+        const c = String(r.contralor || r.responsable || 'Sin Contralor').replace(/\s+/g, ' ').trim();
         const key = `${a}___${c}`;
         if (!map.has(key)) {
           map.set(key, {
             areaResponsable: a,
             contralor: c,
+            explicitNoSociedades: undefined,
             sociedadesSet: new Set<string>(),
             partidasMenor90: 0,
             saldoMenor90: 0,
@@ -313,6 +317,9 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
           });
         }
         const g = map.get(key)!;
+        if (g.explicitNoSociedades === undefined && typeof r.noSociedades === 'number' && r.noSociedades > 0) {
+          g.explicitNoSociedades = r.noSociedades;
+        }
         if (r.soc) g.sociedadesSet.add(r.soc);
         g.partidasMenor90 += r.partidasMenor90 || 0;
         g.saldoMenor90 += r.saldoMenor90 || 0;
@@ -337,7 +344,7 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
           id: key,
           areaResponsable: val.areaResponsable,
           contralor: val.contralor,
-          numSociedades: val.sociedadesSet.size || 1,
+          numSociedades: val.explicitNoSociedades ?? (val.sociedadesSet.size || 1),
           sociedadesList: Array.from(val.sociedadesSet),
           subList: [],
           partidasMenor90: val.partidasMenor90,
@@ -354,6 +361,7 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
       // Group by Area Responsable (default)
       const map = new Map<string, {
         areaResponsable: string;
+        contralorNoSocMap: Map<string, number>;
         sociedadesSet: Set<string>;
         contraloresSet: Set<string>;
         partidasMenor90: number;
@@ -366,10 +374,11 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
 
       for (const r of filtered) {
         const a = String(r.areaResponsable || 'Sin Área').trim();
-        const c = r.contralor || r.responsable;
+        const c = String(r.contralor || r.responsable || '').replace(/\s+/g, ' ').trim();
         if (!map.has(a)) {
           map.set(a, {
             areaResponsable: a,
+            contralorNoSocMap: new Map<string, number>(),
             sociedadesSet: new Set<string>(),
             contraloresSet: new Set<string>(),
             partidasMenor90: 0,
@@ -381,6 +390,9 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
           });
         }
         const g = map.get(a)!;
+        if (c && typeof r.noSociedades === 'number' && r.noSociedades > 0 && !g.contralorNoSocMap.has(c)) {
+          g.contralorNoSocMap.set(c, r.noSociedades);
+        }
         if (r.soc) g.sociedadesSet.add(r.soc);
         if (c) g.contraloresSet.add(c);
         g.partidasMenor90 += r.partidasMenor90 || 0;
@@ -402,10 +414,13 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
         const totalPartidas = val.partidasMenor90 + val.partidasMayor90;
         const totalImporte = val.saldoMenor90 + val.saldoMayor90;
         const kpiProm = val.kpiCount > 0 ? Number((val.kpiSum / val.kpiCount).toFixed(1)) : 0;
+        const numSociedades = val.contralorNoSocMap.size > 0
+          ? Array.from(val.contralorNoSocMap.values()).reduce((sum, n) => sum + n, 0)
+          : (val.sociedadesSet.size || 1);
         res.push({
           id: key,
           areaResponsable: val.areaResponsable,
-          numSociedades: val.sociedadesSet.size || 1,
+          numSociedades,
           sociedadesList: Array.from(val.sociedadesSet),
           subList: Array.from(val.contraloresSet),
           partidasMenor90: val.partidasMenor90,
@@ -467,6 +482,7 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
 
   // General totals
   const totals = useMemo(() => {
+    const hasExplicitNoSoc = Boolean(records?.some(r => typeof r.noSociedades === 'number' && r.noSociedades > 0));
     const uniqueSocSet = new Set<string>();
     filteredData.forEach(d => {
       d.sociedadesList?.forEach(s => {
@@ -474,8 +490,8 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
         if (k) uniqueSocSet.add(k);
       });
     });
-    const totalSoc = uniqueSocSet.size > 0 
-      ? uniqueSocSet.size 
+    const totalSoc = !hasExplicitNoSoc && uniqueSocSet.size > 0
+      ? uniqueSocSet.size
       : filteredData.reduce((acc, curr) => acc + curr.numSociedades, 0);
 
     const totalPartidasMenor = filteredData.reduce((acc, curr) => acc + curr.partidasMenor90, 0);
@@ -543,7 +559,6 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
     } else {
       count += 2; // Partidas, Importe
     }
-    count += 1; // Detalle
     return count;
   }, [viewMode, agingFilter]);
 
@@ -1250,10 +1265,6 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
                   </th>
                 </>
               )}
-
-              <th className="py-3.5 px-3 text-center w-16">
-                Detalle
-              </th>
             </tr>
           </thead>
 
@@ -1269,20 +1280,17 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
               </tr>
             ) : (
               sortedData.map((row, idx) => {
-                const isExpanded = expandedRowId === row.id;
-
                 return (
-                  <React.Fragment key={row.id}>
-                    <tr 
-                      onClick={() => setExpandedRowId(isExpanded ? null : row.id)}
-                      className={`hover:bg-pink-50/70 transition-colors cursor-pointer ${
-                        isExpanded ? 'bg-pink-50/90 font-semibold' : idx % 2 === 0 ? 'bg-white' : 'bg-[#FDFBFC]'
-                      }`}
-                    >
-                      {/* Index */}
-                      <td className="py-3 px-3 text-center text-slate-400 text-sm font-mono font-bold">
-                        {idx + 1}
-                      </td>
+                  <tr 
+                    key={row.id}
+                    className={`hover:bg-pink-50/70 transition-colors ${
+                      idx % 2 === 0 ? 'bg-white' : 'bg-[#FDFBFC]'
+                    }`}
+                  >
+                    {/* Index */}
+                    <td className="py-3 px-3 text-center text-slate-400 text-sm font-mono font-bold">
+                      {idx + 1}
+                    </td>
 
                       {/* Por Área */}
                       {viewMode === 'area' && (
@@ -1392,74 +1400,7 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
                           </td>
                         </>
                       )}
-
-                      {/* Detalle button */}
-                      <td className="py-3 px-3 text-center">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setExpandedRowId(isExpanded ? null : row.id);
-                          }}
-                          className="p-1.5 rounded-lg text-[#8E135F] hover:bg-pink-100 transition-all cursor-pointer"
-                          title={isExpanded ? 'Ocultar detalle' : 'Ver detalle'}
-                        >
-                          {isExpanded ? (
-                            <ChevronDown className="w-4 h-4 text-[#8A185B]" />
-                          ) : (
-                            <ChevronRight className="w-4 h-4 text-slate-400" />
-                          )}
-                        </button>
-                      </td>
                     </tr>
-
-                    {/* Expandable Breakdown Row */}
-                    {isExpanded && (
-                      <tr className="bg-[#FFF5F8]">
-                        <td colSpan={colSpanCount} className="p-4 border-y border-pink-200">
-                          <div className="bg-white rounded-xl p-4 border border-pink-200 shadow-xs space-y-3">
-                            <div className="flex items-center justify-between flex-wrap gap-2">
-                              <div className="flex items-center gap-2">
-                                {viewMode === 'contralor' ? (
-                                  <UserCheck className="w-4 h-4 text-[#8A185B]" />
-                                ) : (
-                                  <Building2 className="w-4 h-4 text-[#8A185B]" />
-                                )}
-                                <span className="font-serif font-black text-xs uppercase text-[#8A185B]">
-                                  Detalle de {row.areaResponsable || row.contralor}
-                                </span>
-                                <span className="text-[11px] px-2 py-0.5 rounded-full bg-pink-100 text-[#8E135F] font-bold">
-                                  {row.sociedadesList.length} sociedades
-                                </span>
-                              </div>
-
-                              {row.subList.length > 0 && (
-                                <div className="text-xs text-slate-500 font-medium">
-                                  {viewMode === 'contralor' ? 'Áreas asignadas' : 'Contralores involucrados'}:{' '}
-                                  <span className="font-bold text-slate-800">{row.subList.join(', ')}</span>
-                                </div>
-                              )}
-                            </div>
-
-                            <div>
-                              <span className="text-[11px] font-bold text-slate-500 block mb-1.5">
-                                Sociedades asignadas:
-                              </span>
-                              <div className="flex flex-wrap gap-2">
-                                {row.sociedadesList.map((soc, sIdx) => (
-                                  <span
-                                    key={sIdx}
-                                    className="inline-flex items-center px-2.5 py-1 rounded-lg bg-pink-50/60 border border-pink-100 text-slate-800 text-xs font-semibold shadow-2xs"
-                                  >
-                                    {soc}
-                                  </span>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </React.Fragment>
                 );
               })
             )}
@@ -1531,10 +1472,6 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
                     </td>
                   </>
                 )}
-
-                <td className="py-4 px-3 text-center text-white text-xs sm:text-sm font-black">
-                  Global
-                </td>
               </tr>
             </tfoot>
           )}

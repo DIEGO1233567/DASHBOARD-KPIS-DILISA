@@ -2,6 +2,7 @@ export interface IntercoRecord {
   id: string | number;
   sociedad: string;
   socNombre?: string; // Columna 'SOC NOMBRE' de Excel
+  noSociedades?: number; // Columna 'No. Sociedades' (conteo asignado al contralor)
   contralor: string;
   tipo: 'Acreedor' | 'Deudor';
   importeML: number; // Magnitud absoluta (|importe|)
@@ -26,6 +27,7 @@ export interface IntercoRecord {
 export interface ColumnMapping {
   sociedadCol: string;
   socNombreCol?: string; // Columna 'SOC NOMBRE'
+  noSociedadesCol?: string; // Columna 'No. Sociedades'
   contralorCol: string;
   tipoCol: string; // Columna que indica Acreedor/Deudor o se infiere por signo
   importeMLCol: string;

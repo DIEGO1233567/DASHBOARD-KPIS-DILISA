@@ -38,6 +38,11 @@ import {
 } from '../../utils/driveSync';
 import { requestGoogleAccessToken } from '../../utils/googleAuth';
 import {
+  loadCachedAsociados,
+  saveCachedAsociados,
+  subscribeLinkedSheetsCache,
+} from '../../utils/linkedSheetsCache';
+import {
   Table as TableIcon,
   FileSpreadsheet,
   RefreshCw,
@@ -93,6 +98,7 @@ export default function App() {
             second: '2-digit',
           })
         );
+        await saveCachedAsociados(result.records, result.sheetName);
       };
 
       try {
@@ -132,10 +138,57 @@ export default function App() {
     }
   }, []);
 
-  // Al iniciar, sincroniza únicamente desde el Google Sheet configurado usando la sesión compartida
+  // Al iniciar, hidrata desde caché pre-cargado si es reciente o sincroniza desde Google Sheets
   useEffect(() => {
-    void performSync();
+    let cancelled = false;
+    loadCachedAsociados().then((cached) => {
+      if (cancelled) return;
+      if (cached && cached.records.length > 0) {
+        setRecords(cached.records);
+        setSheetName(cached.sheetName);
+        setNeedsGoogleAuth(false);
+        setSyncError(null);
+        setIsSyncing(false);
+        setLastSyncTime(
+          new Date(cached.syncedAt).toLocaleTimeString('es-MX', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })
+        );
+        const ageMs = Date.now() - new Date(cached.syncedAt).getTime();
+        if (ageMs < 60_000) {
+          return;
+        }
+      }
+      void performSync();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [performSync]);
+
+  // Escuchar actualizaciones del caché cuando se sincroniza desde el Tablero Principal
+  useEffect(() => {
+    return subscribeLinkedSheetsCache('asociados', () => {
+      void loadCachedAsociados().then((cached) => {
+        if (cached && cached.records.length > 0) {
+          setRecords(cached.records);
+          setSheetName(cached.sheetName);
+          setNeedsGoogleAuth(false);
+          setSyncError(null);
+          setIsSyncing(false);
+          setLastSyncTime(
+            new Date(cached.syncedAt).toLocaleTimeString('es-MX', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            })
+          );
+        }
+      });
+    });
+  }, []);
 
   // Escuchar cambios de sesión desde el Tablero Principal u otras secciones
   useEffect(() => {

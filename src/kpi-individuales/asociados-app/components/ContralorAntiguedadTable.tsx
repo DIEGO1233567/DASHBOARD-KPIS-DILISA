@@ -8,14 +8,11 @@ import {
   Download, 
   Copy, 
   Check, 
-  Layers, 
-  ChevronDown, 
-  ChevronRight, 
+  Layers,
   Calendar,
   Filter,
   RefreshCw,
   UserCheck,
-  Building,
   Coins,
   Clock,
   AlertTriangle,
@@ -53,7 +50,6 @@ export const ContralorAntiguedadTable: React.FC<ContralorAntiguedadTableProps> =
   const [selectedContralores, setSelectedContralores] = useState<string[]>([]);
   const [sortField, setSortField] = useState<SortField>('importe');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
-  const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   // Compute active summaries taking into account quarter filter
@@ -96,12 +92,8 @@ export const ContralorAntiguedadTable: React.FC<ContralorAntiguedadTableProps> =
     const isMenor = agingFilter === 'menor90';
     return {
       contralor: s.contralor,
-      sociedades: isMenor 
-        ? (s.sociedadesMenor90List.length || s.numSociedades)
-        : (s.sociedadesMayor90List.length || s.numSociedades),
-      sociedadesList: isMenor 
-        ? (s.sociedadesMenor90List.length > 0 ? s.sociedadesMenor90List : s.sociedadesList) 
-        : (s.sociedadesMayor90List.length > 0 ? s.sociedadesMayor90List : s.sociedadesList),
+      sociedades: s.numSociedades,
+      sociedadesList: s.sociedadesList,
       asociados: isMenor ? s.asociadosMenor90Count : s.asociadosMayor90Count,
       importe: isMenor ? s.saldoMenor90 : s.saldoMayor90,
       partidas: isMenor ? s.partidasMenor90 : s.partidasMayor90,
@@ -432,7 +424,7 @@ export const ContralorAntiguedadTable: React.FC<ContralorAntiguedadTableProps> =
                 className="py-3.5 px-3.5 cursor-pointer hover:bg-pink-100/70 transition-colors select-none group text-center w-36"
               >
                 <div className="flex items-center justify-center gap-1.5">
-                  <Building className="w-4 h-4 text-[#8A185B]" />
+                  <Building2 className="w-4 h-4 text-[#8A185B]" />
                   <span>SOCIEDADES</span>
                   <span className="text-slate-400 group-hover:text-[#8A185B]">
                     {sortField === 'sociedades' ? (
@@ -497,17 +489,13 @@ export const ContralorAntiguedadTable: React.FC<ContralorAntiguedadTableProps> =
                   </span>
                 </div>
               </th>
-
-              <th className="py-3.5 px-3 text-center w-16">
-                Detalle
-              </th>
             </tr>
           </thead>
 
           <tbody className="divide-y divide-pink-100 text-xs text-slate-700 font-medium">
             {sortedSummaries.length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-12 text-center text-slate-500">
+                <td colSpan={6} className="py-12 text-center text-slate-500">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <Search className="w-8 h-8 text-pink-300" />
                     <p className="font-bold text-slate-700">No se encontraron registros con los filtros seleccionados.</p>
@@ -516,20 +504,18 @@ export const ContralorAntiguedadTable: React.FC<ContralorAntiguedadTableProps> =
               </tr>
             ) : (
               sortedSummaries.map((item, idx) => {
-                const isExpanded = expandedRowId === item.id;
                 const vals = getRowValues(item);
 
                 return (
-                  <React.Fragment key={item.id}>
-                    <tr 
-                      onClick={() => setExpandedRowId(isExpanded ? null : item.id)}
-                      className={`hover:bg-pink-50/70 transition-colors cursor-pointer ${
-                        isExpanded ? 'bg-pink-50/90 font-semibold' : idx % 2 === 0 ? 'bg-white' : 'bg-[#FDFBFC]'
-                      }`}
-                    >
-                      <td className="py-3 px-3 text-center text-slate-400 text-sm font-mono font-bold">
-                        {idx + 1}
-                      </td>
+                  <tr 
+                    key={item.id}
+                    className={`hover:bg-pink-50/70 transition-colors ${
+                      idx % 2 === 0 ? 'bg-white' : 'bg-[#FDFBFC]'
+                    }`}
+                  >
+                    <td className="py-3 px-3 text-center text-slate-400 text-sm font-mono font-bold">
+                      {idx + 1}
+                    </td>
 
                       {/* CONTRALOR */}
                       <td className="py-3 px-4">
@@ -581,101 +567,7 @@ export const ContralorAntiguedadTable: React.FC<ContralorAntiguedadTableProps> =
                           {vals.partidas.toLocaleString('es-MX')}
                         </span>
                       </td>
-
-                      {/* Detalle button */}
-                      <td className="py-3 px-3 text-center">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setExpandedRowId(isExpanded ? null : item.id);
-                          }}
-                          className="p-1.5 rounded-lg text-[#8E135F] hover:bg-pink-100 transition-all cursor-pointer"
-                          title={isExpanded ? 'Ocultar detalle' : 'Ver detalle'}
-                        >
-                          {isExpanded ? (
-                            <ChevronDown className="w-4 h-4 text-[#8A185B]" />
-                          ) : (
-                            <ChevronRight className="w-4 h-4 text-slate-400" />
-                          )}
-                        </button>
-                      </td>
                     </tr>
-
-                    {/* Expandable row: Breakdown and Societies */}
-                    {isExpanded && (
-                      <tr className="bg-[#FFF5F8]">
-                        <td colSpan={7} className="p-4 border-y border-pink-200">
-                          <div className="bg-white rounded-xl p-4 border border-pink-200 shadow-xs space-y-3">
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-pink-100 pb-2">
-                              <span className="font-serif font-black text-xs uppercase text-[#8A185B] flex items-center gap-1.5">
-                                <Building className="w-3.5 h-3.5 text-[#8A185B]" />
-                                Detalle comparativo por antigüedad de {item.contralor}
-                              </span>
-                              <span className="text-xs text-slate-500 font-mono">
-                                Total Partidas: {item.totalPartidas.toLocaleString('es-MX')}
-                              </span>
-                            </div>
-
-                            {/* Comparison Side-by-Side */}
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                              {/* Menor a 90 */}
-                              <div className={`p-3 rounded-xl border ${
-                                isMenor ? 'bg-pink-50/60 border-pink-300' : 'bg-slate-50 border-slate-200'
-                              }`}>
-                                <div className="flex items-center justify-between font-bold text-[#8A185B] mb-1">
-                                  <span>Corte &lt; 90 Días:</span>
-                                  <span className="font-mono">{item.partidasMenor90.toLocaleString('es-MX')} partidas</span>
-                                </div>
-                                <div className="text-slate-600 flex justify-between font-mono">
-                                  <span>Importe:</span>
-                                  <FormattedAmount value={item.saldoMenor90} inThousands={true} decimals={0} />
-                                </div>
-                                <div className="text-slate-600 flex justify-between font-mono mt-0.5">
-                                  <span>Asociados:</span>
-                                  <span>{item.asociadosMenor90Count.toLocaleString('es-MX')}</span>
-                                </div>
-                              </div>
-
-                              {/* Mayor a 90 */}
-                              <div className={`p-3 rounded-xl border ${
-                                !isMenor ? 'bg-pink-50/60 border-pink-300' : 'bg-slate-50 border-slate-200'
-                              }`}>
-                                <div className="flex items-center justify-between font-bold text-[#8E135F] mb-1">
-                                  <span>Corte &gt; 90 Días:</span>
-                                  <span className="font-mono">{item.partidasMayor90.toLocaleString('es-MX')} partidas</span>
-                                </div>
-                                <div className="text-slate-600 flex justify-between font-mono">
-                                  <span>Importe:</span>
-                                  <FormattedAmount value={item.saldoMayor90} inThousands={true} decimals={0} />
-                                </div>
-                                <div className="text-slate-600 flex justify-between font-mono mt-0.5">
-                                  <span>Asociados:</span>
-                                  <span>{item.asociadosMayor90Count.toLocaleString('es-MX')}</span>
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Sociedades List */}
-                            <div className="pt-1">
-                              <span className="text-[11px] font-bold text-slate-500 block mb-1">
-                                Sociedades asociadas en este corte ({vals.sociedadesList.length}):
-                              </span>
-                              <div className="flex flex-wrap gap-1.5">
-                                {vals.sociedadesList.map((soc, sIdx) => (
-                                  <span
-                                    key={sIdx}
-                                    className="inline-flex items-center px-2.5 py-1 rounded-lg bg-pink-50/60 border border-pink-100 text-slate-800 text-xs font-semibold shadow-2xs"
-                                  >
-                                    {soc}
-                                  </span>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </React.Fragment>
                 );
               })
             )}
@@ -726,10 +618,6 @@ export const ContralorAntiguedadTable: React.FC<ContralorAntiguedadTableProps> =
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-white/20 text-white font-mono text-sm sm:text-base font-black shadow-2xs border border-white/20">
                     {totals.partidas.toLocaleString('es-MX')}
                   </span>
-                </td>
-
-                <td className="py-4 px-3 text-center text-pink-200 text-xs sm:text-sm font-bold">
-                  Global
                 </td>
               </tr>
             </tfoot>

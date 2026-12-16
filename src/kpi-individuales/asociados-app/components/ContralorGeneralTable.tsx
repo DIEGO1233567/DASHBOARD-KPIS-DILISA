@@ -8,14 +8,11 @@ import {
   Download, 
   Copy, 
   Check, 
-  Layers, 
-  ChevronDown, 
-  ChevronRight, 
+  Layers,
   Calendar,
   Filter,
   RefreshCw,
   UserCheck,
-  Building,
   Coins,
   X,
   Award
@@ -120,7 +117,6 @@ export const ContralorGeneralTable: React.FC<ContralorGeneralTableProps> = ({
   const [selectedContralores, setSelectedContralores] = useState<string[]>([]);
   const [sortField, setSortField] = useState<SortField>('kpiProm');
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
-  const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   // Compute active summaries taking into account quarter filter
@@ -460,7 +456,7 @@ export const ContralorGeneralTable: React.FC<ContralorGeneralTableProps> = ({
                 className="py-3.5 px-3.5 cursor-pointer hover:bg-pink-100/70 transition-colors select-none group text-center w-36"
               >
                 <div className="flex items-center justify-center gap-1.5">
-                  <Building className="w-4 h-4 text-[#8A185B]" />
+                  <Building2 className="w-4 h-4 text-[#8A185B]" />
                   <span>N° Sociedades</span>
                   <span className="text-slate-400 group-hover:text-[#8A185B]">
                     {sortField === 'numSociedades' ? (
@@ -525,17 +521,13 @@ export const ContralorGeneralTable: React.FC<ContralorGeneralTableProps> = ({
                   </span>
                 </div>
               </th>
-
-              <th className="py-3.5 px-3 text-center w-16">
-                Detalle
-              </th>
             </tr>
           </thead>
 
           <tbody className="divide-y divide-pink-100 text-xs text-slate-700 font-medium">
             {sortedSummaries.length === 0 ? (
               <tr>
-                <td colSpan={8} className="py-12 text-center text-slate-500">
+                <td colSpan={7} className="py-12 text-center text-slate-500">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <Search className="w-8 h-8 text-pink-300" />
                     <p className="font-bold text-slate-700">No se encontraron contralores con los filtros seleccionados.</p>
@@ -544,19 +536,16 @@ export const ContralorGeneralTable: React.FC<ContralorGeneralTableProps> = ({
               </tr>
             ) : (
               sortedSummaries.map((item, idx) => {
-                const isExpanded = expandedRowId === item.id;
-
                 return (
-                  <React.Fragment key={item.id}>
-                    <tr 
-                      onClick={() => setExpandedRowId(isExpanded ? null : item.id)}
-                      className={`hover:bg-pink-50/70 transition-colors cursor-pointer ${
-                        isExpanded ? 'bg-pink-50/90 font-semibold' : idx % 2 === 0 ? 'bg-white' : 'bg-[#FDFBFC]'
-                      }`}
-                    >
-                      <td className="py-3 px-3 text-center text-slate-400 text-sm font-mono font-bold">
-                        {idx + 1}
-                      </td>
+                  <tr 
+                    key={item.id}
+                    className={`hover:bg-pink-50/70 transition-colors ${
+                      idx % 2 === 0 ? 'bg-white' : 'bg-[#FDFBFC]'
+                    }`}
+                  >
+                    <td className="py-3 px-3 text-center text-slate-400 text-sm font-mono font-bold">
+                      {idx + 1}
+                    </td>
 
                       {/* Contralor */}
                       <td className="py-3 px-4">
@@ -632,60 +621,7 @@ export const ContralorGeneralTable: React.FC<ContralorGeneralTableProps> = ({
                           {item.partidas.toLocaleString('es-MX')}
                         </span>
                       </td>
-
-                      {/* Detalle button */}
-                      <td className="py-3 px-3 text-center">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setExpandedRowId(isExpanded ? null : item.id);
-                          }}
-                          className="p-1.5 rounded-lg text-[#8E135F] hover:bg-pink-100 transition-all cursor-pointer"
-                          title={isExpanded ? 'Ocultar sociedades' : 'Ver sociedades asignadas'}
-                        >
-                          {isExpanded ? (
-                            <ChevronDown className="w-4 h-4 text-[#8A185B]" />
-                          ) : (
-                            <ChevronRight className="w-4 h-4 text-slate-400" />
-                          )}
-                        </button>
-                      </td>
                     </tr>
-
-                    {/* Expandable row: Sociedades list */}
-                    {isExpanded && (
-                      <tr className="bg-[#FFF5F8]">
-                        <td colSpan={8} className="p-4 border-y border-pink-200">
-                          <div className="bg-white rounded-xl p-4 border border-pink-200 shadow-xs space-y-3">
-                            <div className="flex items-center justify-between flex-wrap gap-2">
-                              <div className="flex items-center gap-2">
-                                <Building className="w-4 h-4 text-[#8A185B]" />
-                                <span className="font-serif font-black text-xs uppercase text-[#8A185B]">
-                                  Sociedades asignadas a {item.contralor}
-                                </span>
-                                <span className="text-[11px] px-2 py-0.5 rounded-full bg-pink-100 text-[#8E135F] font-bold">
-                                  {item.sociedadesList.length} sociedades
-                                </span>
-                              </div>
-                              <span className="text-xs text-slate-500 font-mono">
-                                Total registros: {item.recordsCount.toLocaleString('es-MX')}
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                              {item.sociedadesList.map((soc, sIdx) => (
-                                <span 
-                                  key={sIdx}
-                                  className="inline-flex items-center px-2.5 py-1 rounded-lg bg-pink-50/60 border border-pink-100 text-slate-800 text-xs font-semibold shadow-2xs"
-                                >
-                                  {soc}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </React.Fragment>
                 );
               })
             )}
@@ -739,10 +675,6 @@ export const ContralorGeneralTable: React.FC<ContralorGeneralTableProps> = ({
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-white/10 text-white font-mono text-sm sm:text-base font-black shadow-2xs border border-white/20">
                     {totals.partidas.toLocaleString('es-MX')}
                   </span>
-                </td>
-
-                <td className="py-4 px-3 text-center text-white text-xs sm:text-sm font-black">
-                  Global
                 </td>
               </tr>
             </tfoot>

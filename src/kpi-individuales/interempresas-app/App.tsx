@@ -25,6 +25,11 @@ import {
 } from '../../utils/driveSync';
 import { requestGoogleAccessToken } from '../../utils/googleAuth';
 import {
+  loadCachedInterempresas,
+  saveCachedInterempresas,
+  subscribeLinkedSheetsCache,
+} from '../../utils/linkedSheetsCache';
+import {
   Building2,
   LayoutDashboard,
   FileSpreadsheet,
@@ -84,6 +89,7 @@ export default function App() {
             second: '2-digit',
           })
         );
+        await saveCachedInterempresas(result.records, result.sheetName);
       };
 
       try {
@@ -123,10 +129,59 @@ export default function App() {
     }
   }, []);
 
-  // Al iniciar, sincroniza únicamente desde el Google Sheet configurado usando la sesión compartida
+  // Al iniciar, hidrata desde caché pre-cargado si es reciente o sincroniza desde Google Sheets
   useEffect(() => {
-    void performSync();
+    let cancelled = false;
+    loadCachedInterempresas().then((cached) => {
+      if (cancelled) return;
+      if (cached && cached.records.length > 0) {
+        setRecords(cached.records);
+        setSheetName(cached.sheetName);
+        setNeedsGoogleAuth(false);
+        setSyncError(null);
+        setIsSyncing(false);
+        setDataVersion((v) => v + 1);
+        setLastSyncTime(
+          new Date(cached.syncedAt).toLocaleTimeString('es-MX', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })
+        );
+        const ageMs = Date.now() - new Date(cached.syncedAt).getTime();
+        if (ageMs < 60_000) {
+          return;
+        }
+      }
+      void performSync();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [performSync]);
+
+  // Escuchar actualizaciones del caché cuando se sincroniza desde el Tablero Principal
+  useEffect(() => {
+    return subscribeLinkedSheetsCache('interempresas', () => {
+      void loadCachedInterempresas().then((cached) => {
+        if (cached && cached.records.length > 0) {
+          setRecords(cached.records);
+          setSheetName(cached.sheetName);
+          setNeedsGoogleAuth(false);
+          setSyncError(null);
+          setIsSyncing(false);
+          setDataVersion((v) => v + 1);
+          setLastSyncTime(
+            new Date(cached.syncedAt).toLocaleTimeString('es-MX', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            })
+          );
+        }
+      });
+    });
+  }, []);
 
   // Escuchar cambios de sesión desde el Tablero Principal u otras secciones
   useEffect(() => {
@@ -180,22 +235,28 @@ export default function App() {
     return computePivotMatrix(records);
   }, [records]);
 
-  const sociedadesCount = useMemo(() => {
-    return new Set(records.map((r) => r.socNombre || r.sociedad)).size;
+  const contralorSummary = useMemo(() => {
+    if (records.length === 0) return [];
+    return computeContralorSummary(records);
   }, [records]);
+
+  const sociedadesCount = useMemo(() => {
+    const hasExplicitNoSoc = records.some((r) => typeof r.noSociedades === 'number' && r.noSociedades > 0);
+    if (hasExplicitNoSoc && contralorSummary.length > 0) {
+      return contralorSummary.reduce((acc, c) => acc + c.sociedadesCount, 0);
+    }
+    return new Set(records.map((r) => r.socNombre || r.sociedad)).size;
+  }, [records, contralorSummary]);
 
   const contraloresCount = useMemo(() => {
     return new Set(records.map((r) => r.contralor)).size;
   }, [records]);
 
   const availableContralores = useMemo(() => {
-    if (records.length === 0) return [];
-    const summary = computeContralorSummary(records);
-    return summary.map((c) => c.contralor);
-  }, [records]);
+    return contralorSummary.map((c) => c.contralor);
+  }, [contralorSummary]);
 
   const handleExportExecutivePdf = () => {
-    const contralorSummary = computeContralorSummary(records);
     let bitacoraMap: Record<string, any> = {};
     try {
       const saved = localStorage.getItem('LIVERPOOL_BITACORA_CORRECCIONES_V1');

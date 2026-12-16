@@ -295,6 +295,26 @@ export const KpiDatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ c
     void refreshDb();
   }, [refreshDb]);
 
+  useEffect(() => {
+    const syncFromLocal = () => {
+      const local = readLocalKpiDb();
+      if (local) {
+        setDbState(local);
+      }
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === LOCAL_KPI_DB_STORAGE_KEY) {
+        syncFromLocal();
+      }
+    };
+    window.addEventListener('kpi-db-updated', syncFromLocal);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('kpi-db-updated', syncFromLocal);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
+
   const saveKpiPeriodData = useCallback(
     async (kpiId: KpiId, periodKey: string, payload: KpiPeriodPayload) => {
       if (!ENABLED_DB_KPIS.has(kpiId)) {

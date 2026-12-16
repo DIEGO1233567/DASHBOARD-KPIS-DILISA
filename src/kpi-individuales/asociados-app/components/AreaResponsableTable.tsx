@@ -326,7 +326,8 @@ export const AreaResponsableTable: React.FC<AreaResponsableTableProps> = ({
       ? uniqueAsocSet.size 
       : filteredData.reduce((acc, curr) => acc + curr.numAsociados, 0);
 
-    const totalSoc = uniqueSocSet.size > 0
+    const hasExplicitNoSoc = Boolean(records?.some(r => typeof r.noSociedades === 'number' && r.noSociedades > 0));
+    const totalSoc = !hasExplicitNoSoc && uniqueSocSet.size > 0
       ? uniqueSocSet.size
       : filteredData.reduce((acc, curr) => acc + (curr.numSociedades || 1), 0);
 
@@ -361,17 +362,12 @@ export const AreaResponsableTable: React.FC<AreaResponsableTableProps> = ({
       }
     });
 
-    const isUploadedExcel = Boolean(records?.some(r => !!r.rawExcelRow));
-    const computedQ3 = isUploadedExcel
-      ? (totalQ3Count > 0
-          ? roundKpiToOneDecimal(totalQ3Sum / totalQ3Count)
-          : (totalKpiCount > 0 ? roundKpiToOneDecimal(totalKpiSum / totalKpiCount) : 2.3))
-      : 2.3;
-    const computedGlobal = isUploadedExcel
-      ? (selectedPeriodos.length === 0 && totalQ3Count > 0
-          ? roundKpiToOneDecimal(totalQ3Sum / totalQ3Count)
-          : (totalKpiCount > 0 ? roundKpiToOneDecimal(totalKpiSum / totalKpiCount) : 2.3))
-      : 2.3;
+    const computedQ3 = totalQ3Count > 0
+      ? roundKpiToOneDecimal(totalQ3Sum / totalQ3Count)
+      : (totalKpiCount > 0 ? roundKpiToOneDecimal(totalKpiSum / totalKpiCount) : 0);
+    const computedGlobal = selectedPeriodos.length === 0 && totalQ3Count > 0
+      ? roundKpiToOneDecimal(totalQ3Sum / totalQ3Count)
+      : (totalKpiCount > 0 ? roundKpiToOneDecimal(totalKpiSum / totalKpiCount) : 0);
 
     return {
       areasCount: areasSet.size,
