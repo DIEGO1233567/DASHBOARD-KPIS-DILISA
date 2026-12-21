@@ -1,5 +1,6 @@
 import type { AsociadoRecord } from '../kpi-individuales/asociados-app/types';
 import type { IntercoRecord } from '../kpi-individuales/interempresas-app/types';
+import type { SocRecord } from '../kpi-individuales/imss-app/data/imssData';
 
 export const LINKED_SHEETS_UPDATED_EVENT = 'kpi-linked-sheets-updated';
 
@@ -7,8 +8,10 @@ const DB_NAME = 'kpi_linked_sheets_cache_v1';
 const DB_VERSION = 1;
 const STORE_NAME = 'sheets_cache';
 
+export type LinkedSheetCacheKey = 'asociados' | 'interempresas' | 'imss';
+
 export interface CachedSheetDataset<T> {
-  key: 'asociados' | 'interempresas';
+  key: LinkedSheetCacheKey;
   records: T[];
   sheetName: string;
   syncedAt: string;
@@ -17,6 +20,7 @@ export interface CachedSheetDataset<T> {
 const memoryCache: {
   asociados?: CachedSheetDataset<AsociadoRecord>;
   interempresas?: CachedSheetDataset<IntercoRecord>;
+  imss?: CachedSheetDataset<SocRecord>;
 } = {};
 
 function openCacheDb(): Promise<IDBDatabase> {
@@ -151,8 +155,65 @@ export async function loadCachedInterempresas(): Promise<CachedSheetDataset<Inte
   }
 }
 
+export async function saveCachedImss(
+  records: SocRecord[],
+  sheetName: string
+): Promise<CachedSheetDataset<SocRecord>> {
+  const entry: CachedSheetDataset<SocRecord> = {
+    key: 'imss',
+    records,
+    sheetName,
+    syncedAt: new Date().toISOString(),
+  };
+  memoryCache.imss = entry;
+
+  try {
+    const db = await openCacheDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      store.put(entry);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Fallback cleanly to in-memory cache
+  }
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(LINKED_SHEETS_UPDATED_EVENT, { detail: { key: 'imss' } })
+    );
+  }
+  return entry;
+}
+
+export async function loadCachedImss(): Promise<CachedSheetDataset<SocRecord> | null> {
+  if (memoryCache.imss && memoryCache.imss.records.length > 0) {
+    return memoryCache.imss;
+  }
+  try {
+    const db = await openCacheDb();
+    const res = await new Promise<CachedSheetDataset<SocRecord> | null>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.get('imss');
+      req.onsuccess = () =>
+        resolve((req.result as CachedSheetDataset<SocRecord> | undefined) || null);
+      req.onerror = () => reject(req.error);
+    });
+    if (res && res.records?.length > 0) {
+      memoryCache.imss = res;
+      return res;
+    }
+    return null;
+  } catch {
+    return memoryCache.imss || null;
+  }
+}
+
 export function subscribeLinkedSheetsCache(
-  key: 'asociados' | 'interempresas',
+  key: LinkedSheetCacheKey,
   listener: () => void
 ): () => void {
   if (typeof window === 'undefined') return () => {};

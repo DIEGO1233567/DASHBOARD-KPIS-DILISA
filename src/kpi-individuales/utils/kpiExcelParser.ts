@@ -119,7 +119,10 @@ const MONTH_META: ReadonlyArray<{
   { num: 12, key: 'diciembre', label: 'Diciembre', tokens: ['diciembre', 'dic', 'december', 'dec'] },
 ];
 
-export function parseMonthKey(val: unknown): { key: string; label: string; order: number } | null {
+export function parseMonthKey(
+  val: unknown,
+  dateOrderHint?: 'dmy' | 'mdy'
+): { key: string; label: string; order: number } | null {
   if (val === null || val === undefined || val === '') return null;
 
   if (val instanceof Date && !Number.isNaN(val.getTime())) {
@@ -132,6 +135,20 @@ export function parseMonthKey(val: unknown): { key: string; label: string; order
     if (intVal >= 1 && intVal <= 12) {
       const m = MONTH_META[intVal - 1];
       return { key: m.key, label: m.label, order: m.num };
+    }
+    if (intVal >= 200001 && intVal <= 209912) {
+      const mon = intVal % 100;
+      if (mon >= 1 && mon <= 12) {
+        const m = MONTH_META[mon - 1];
+        return { key: m.key, label: m.label, order: m.num };
+      }
+    }
+    if (intVal >= 2000001 && intVal <= 2099012) {
+      const mon = intVal % 1000;
+      if (mon >= 1 && mon <= 12) {
+        const m = MONTH_META[mon - 1];
+        return { key: m.key, label: m.label, order: m.num };
+      }
     }
     // Fecha serial de Excel (rango razonable ~1980-2060)
     if (val > 29000 && val < 60000) {
@@ -147,22 +164,86 @@ export function parseMonthKey(val: unknown): { key: string; label: string; order
   const raw = String(val).trim();
   if (!raw) return null;
 
-  const norm = normalizeText(raw);
+  // Quitar sufijo de hora ISO o con espacio si existe (ej. "2026-01-31T06:00:00.000Z" o "1/31/2026 0:00:00")
+  const dateStr = raw
+    .replace(/(?:T|\s+)\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?.*$/i, '')
+    .trim();
+  const norm = normalizeText(dateStr);
   if (!norm) return null;
-  if (norm === 'acumulado' || norm.startsWith('acumulado') || norm === 'todos') {
-    return { key: 'acumulado', label: 'Acumulado (Todos los meses)', order: 0 };
-  }
 
-  // Coincidencia por palabra/token de mes (ej. "Junio", "Junio 2026", "Jun-26", "06 - Junio")
+  // 1. Coincidencia por palabra/token de mes ANTES de evaluar "acumulado"
+  //    (ej. "Junio", "Junio 2026", "Jun-26", "06 - Junio", "Enero2026", "Ene26", "Acumulado a Enero")
   const words = norm.split(' ').filter(Boolean);
   for (const m of MONTH_META) {
-    if (words.some((w) => m.tokens.includes(w))) {
+    if (
+      words.some((w) =>
+        m.tokens.some(
+          (tok) =>
+            w === tok ||
+            new RegExp(`^(?:\\d{1,4})?${tok}(?:\\d{2,4})?$`).test(w)
+        )
+      )
+    ) {
       return { key: m.key, label: m.label, order: m.num };
     }
   }
 
-  // Formatos numéricos: "2026-06", "2026/06/30", "06/2026", "06-2026", "6", "06"
-  const isoYearMonth = raw.match(/^(20\d{2})[-/.](\d{1,2})(?:[-/.]\d{1,2})?$/);
+  if (norm === 'acumulado' || norm.startsWith('acumulado') || norm === 'todos') {
+    return { key: 'acumulado', label: 'Acumulado (Todos los meses)', order: 0 };
+  }
+
+  // 2. Códigos de periodo contable / SAP: "P01", "P1", "M01", "Mes 01", "Periodo 1", "Per 01", "001"
+  const sapPeriodMatch = norm.match(
+    /^(?:mes|periodo|per|month|m|p)\s*0*(\d{1,2})(?:\s+(?:de\s+)?(?:20\d{2}|\d{2}))?$/
+  );
+  if (sapPeriodMatch) {
+    const num = Number(sapPeriodMatch[1]);
+    if (num >= 1 && num <= 12) {
+      const m = MONTH_META[num - 1];
+      return { key: m.key, label: m.label, order: m.num };
+    }
+  }
+  if (/^00[1-9]$|^01[0-2]$/.test(dateStr)) {
+    const num = Number(dateStr);
+    const m = MONTH_META[num - 1];
+    return { key: m.key, label: m.label, order: m.num };
+  }
+
+  // 3. Formatos compactos numéricos: "202601", "012026", "2026001", "2026/001", "001/2026"
+  if (/^(20\d{2})(0[1-9]|1[0-2])$/.test(dateStr)) {
+    const num = Number(dateStr.slice(4, 6));
+    const m = MONTH_META[num - 1];
+    return { key: m.key, label: m.label, order: m.num };
+  }
+  if (/^(0[1-9]|1[0-2])(20\d{2})$/.test(dateStr)) {
+    const num = Number(dateStr.slice(0, 2));
+    const m = MONTH_META[num - 1];
+    return { key: m.key, label: m.label, order: m.num };
+  }
+  if (/^(20\d{2})0(0[1-9]|1[0-2])$/.test(dateStr)) {
+    const num = Number(dateStr.slice(5, 7));
+    const m = MONTH_META[num - 1];
+    return { key: m.key, label: m.label, order: m.num };
+  }
+  const yearSapPeriod = dateStr.match(/^(20\d{2})[-/.](0?[1-9]|0?1[0-2]|00[1-9]|01[0-2])$/);
+  if (yearSapPeriod) {
+    const num = Number(yearSapPeriod[2]);
+    if (num >= 1 && num <= 12) {
+      const m = MONTH_META[num - 1];
+      return { key: m.key, label: m.label, order: m.num };
+    }
+  }
+  const sapPeriodYear = dateStr.match(/^(0?[1-9]|0?1[0-2]|00[1-9]|01[0-2])[-/.](20\d{2})$/);
+  if (sapPeriodYear) {
+    const num = Number(sapPeriodYear[1]);
+    if (num >= 1 && num <= 12) {
+      const m = MONTH_META[num - 1];
+      return { key: m.key, label: m.label, order: m.num };
+    }
+  }
+
+  // 4. Formatos numéricos de fecha: "2026-06", "2026/06/30", "01/26", "31/01/2026", "1/31/2026", "31/01/26", "6", "06"
+  const isoYearMonth = dateStr.match(/^(20\d{2})[-/.](\d{1,2})(?:[-/.]\d{1,2})?$/);
   if (isoYearMonth) {
     const num = Number(isoYearMonth[2]);
     if (num >= 1 && num <= 12) {
@@ -170,17 +251,27 @@ export function parseMonthKey(val: unknown): { key: string; label: string; order
       return { key: m.key, label: m.label, order: m.num };
     }
   }
-  const monthYear = raw.match(/^(\d{1,2})[-/.](20\d{2})$/);
-  if (monthYear) {
-    const num = Number(monthYear[1]);
-    if (num >= 1 && num <= 12) {
+  const shortMonthYear = dateStr.match(/^(\d{1,2})[-/.](\d{2})$/);
+  if (shortMonthYear) {
+    const num = Number(shortMonthYear[1]);
+    const yr = Number(shortMonthYear[2]);
+    if (num >= 1 && num <= 12 && yr >= 15 && yr <= 49) {
       const m = MONTH_META[num - 1];
       return { key: m.key, label: m.label, order: m.num };
     }
   }
-  const dayMonthYear = raw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})$/);
-  if (dayMonthYear) {
-    const num = Number(dayMonthYear[2]);
+  const fullDateMatch = dateStr.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2}|\d{2})$/);
+  if (fullDateMatch) {
+    const p1 = Number(fullDateMatch[1]);
+    const p2 = Number(fullDateMatch[2]);
+    let num = 0;
+    if (dateOrderHint === 'mdy') {
+      num = p1 >= 1 && p1 <= 12 ? p1 : p2 >= 1 && p2 <= 12 ? p2 : 0;
+    } else if (dateOrderHint === 'dmy') {
+      num = p2 >= 1 && p2 <= 12 ? p2 : p1 >= 1 && p1 <= 12 ? p1 : 0;
+    } else {
+      num = p2 >= 1 && p2 <= 12 ? p2 : p1 >= 1 && p1 <= 12 ? p1 : 0;
+    }
     if (num >= 1 && num <= 12) {
       const m = MONTH_META[num - 1];
       return { key: m.key, label: m.label, order: m.num };
@@ -209,7 +300,7 @@ function isTotalRowLabel(val: unknown): boolean {
 }
 
 function findHeaderRowIndex(matrix: unknown[][], keywords: string[]): number {
-  const limit = Math.min(matrix.length, 25);
+  const limit = Math.min(matrix.length, 40);
   let bestIdx = 0;
   let bestScore = -1;
 
@@ -266,6 +357,10 @@ function matrixToObjects(
       'estatus',
       'kpi',
     ];
+    const topNorms = rawHeaders.map((c) => normalizeText(c));
+    const topHeaderHits = topNorms.filter(
+      (cell) => cell && (cell === 'soc' || cell === 'mes' || cell === 'periodo' || subHeaderKeywords.some((kw) => cell.includes(kw)))
+    ).length;
     const nextNorms = nextRow.map((c) => normalizeText(c));
     const subHeaderHits = nextNorms.filter(
       (cell) => cell && subHeaderKeywords.some((kw) => cell.includes(kw))
@@ -274,7 +369,7 @@ function matrixToObjects(
       (c) => typeof c === 'number' && Math.abs(c) >= 100
     );
 
-    if (subHeaderHits >= 2 && !hasBigNumbersInNextRow) {
+    if (subHeaderHits >= 2 && !hasBigNumbersInNextRow && topHeaderHits < 4) {
       const maxLen = Math.max(effectiveHeaders.length, nextRow.length);
       const merged: string[] = [];
       for (let col = 0; col < maxLen; col++) {
@@ -342,6 +437,97 @@ function getColumnValue(row: Record<string, unknown>, aliases: string[]): unknow
 
 function hasMatchingColumn(headers: string[], aliases: string[]): boolean {
   return findMatchingKey(headers, aliases) !== undefined;
+}
+
+function detectColumnDateOrder(
+  rows: Array<Record<string, unknown>>,
+  colKey: string | undefined
+): 'dmy' | 'mdy' | undefined {
+  if (!colKey || rows.length === 0) return undefined;
+  const limit = Math.min(rows.length, 500);
+  for (let i = 0; i < limit; i++) {
+    const raw = rows[i][colKey];
+    if (typeof raw !== 'string') continue;
+    const cleaned = raw
+      .trim()
+      .replace(/(?:T|\s+)\d{1,2}:\d{2}.*$/i, '')
+      .trim();
+    const m = cleaned.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2}|\d{2})$/);
+    if (!m) continue;
+    const p1 = Number(m[1]);
+    const p2 = Number(m[2]);
+    if (p2 > 12 && p1 >= 1 && p1 <= 12) return 'mdy';
+    if (p1 > 12 && p2 >= 1 && p2 <= 12) return 'dmy';
+  }
+  return undefined;
+}
+
+/**
+ * Encuentra la mejor columna de Mes/Periodo evaluando aliases + palabra "mes"
+ * y verificando qué columna contiene realmente valores de mes válidos en las filas.
+ */
+function findBestMonthColumnKey(
+  headers: string[],
+  rows: Array<Record<string, unknown>>,
+  aliases: string[]
+): string | undefined {
+  const candidates: string[] = [];
+  const pushCandidate = (k: string | undefined) => {
+    if (k && !candidates.includes(k)) candidates.push(k);
+  };
+
+  for (const alias of aliases) {
+    const normAlias = normalizeText(alias);
+    if (!normAlias) continue;
+    for (const h of headers) {
+      if (normalizeText(h) === normAlias) pushCandidate(h);
+    }
+  }
+  for (const alias of aliases) {
+    const normAlias = normalizeText(alias);
+    if (normAlias.length < 4) continue;
+    for (const h of headers) {
+      if (normalizeText(h).includes(normAlias)) pushCandidate(h);
+    }
+  }
+  for (const h of headers) {
+    const words = normalizeText(h).split(' ').filter(Boolean);
+    if (
+      words.includes('mes') ||
+      words.includes('meses') ||
+      words.includes('month') ||
+      words.includes('periodo') ||
+      words.includes('per') ||
+      words.includes('poper')
+    ) {
+      pushCandidate(h);
+    }
+  }
+
+  if (candidates.length === 0) return undefined;
+  if (candidates.length === 1 || rows.length === 0) return candidates[0];
+
+  let bestKey = candidates[0];
+  let bestValidCount = -1;
+  const sample = rows.slice(0, 2000);
+
+  for (const cand of candidates) {
+    const dateOrder = detectColumnDateOrder(sample, cand);
+    let validCount = 0;
+    for (const row of sample) {
+      const m = parseMonthKey(row[cand], dateOrder);
+      if (m && m.key !== 'acumulado') {
+        validCount += 1;
+        if (validCount >= 50) break;
+      }
+    }
+    if (validCount > bestValidCount) {
+      bestValidCount = validCount;
+      bestKey = cand;
+    }
+  }
+
+  return bestKey;
 }
 
 interface IvaRawDetailRow {
@@ -616,7 +802,37 @@ const IVA_COL_RAZON = [
   'Nombre Sociedad',
 ];
 const IVA_COL_CONTRALOR = ['Contralor', 'Contralor Responsable', 'Responsable'];
-const IVA_COL_MES = ['Mes', 'Periodo', 'Período', 'Mes Periodo', 'Mes Contable', 'Fecha', 'Month'];
+const IVA_COL_MES = [
+  'Mes',
+  'Periodo',
+  'Período',
+  'Mes Periodo',
+  'Mes / Periodo',
+  'Mes Año',
+  'Mes / Año',
+  'Año / Mes',
+  'Año Mes',
+  'Ejercicio / Mes',
+  'Ejercicio Mes',
+  'Mes Contable',
+  'Mes Fiscal',
+  'Mes Cierre',
+  'Mes de Cierre',
+  'Mes Calculo',
+  'Mes Declaracion',
+  'Meses',
+  'Periodo Contable',
+  'Periodo Fiscal',
+  'Periodo de Cierre',
+  'Per',
+  'Poper',
+  'Fecha',
+  'Fecha Contable',
+  'Fecha Cierre',
+  'F. Cierre',
+  'Fec Cierre',
+  'Month',
+];
 const IVA_COL_CTA = [
   'Cuenta 22000011',
   'Sum of cuenta 22000011',
@@ -920,13 +1136,15 @@ function parseBaseTableroIvaSheet(
   const hasSaldoFavorCol = hasMatchingColumn(headers, IVA_COL_SALDO_FAVOR);
   const hasMovCol = hasMatchingColumn(headers, IVA_COL_MOV);
   const hasDifCol = hasMatchingColumn(headers, IVA_COL_DIF);
-  const hasMesCol = hasMatchingColumn(headers, IVA_COL_MES);
+  const mesColKey = findBestMonthColumnKey(headers, rows, IVA_COL_MES);
+  const mesDateOrder = detectColumnDateOrder(rows, mesColKey);
   const includeMovimientos = hasImportacionesCol || hasMonederosCol || hasSaldoFavorCol || hasMovCol;
 
   const rawDetails: IvaRawDetailRow[] = [];
   let foundSocTotal: IvaDetalleSociedadRow | undefined;
   let foundMovTotal: IvaMovimientosSociedadRow | undefined;
   let fallbackContralorCount = 0;
+  let lastValidMonth: { key: string; label: string; order: number } | null = null;
 
   rows.forEach((row, idx) => {
     const sociedad = String(getColumnValue(row, IVA_COL_SOC) ?? '').trim();
@@ -995,7 +1213,17 @@ function parseBaseTableroIvaSheet(
       rawRazon ||
       (sociedad ? IVA_SOCIEDAD_FALLBACK_RAZON[sociedad] || SOCIEDAD_FALLBACK_RAZON[sociedad] || '' : '');
     const estatus = String(getColumnValue(row, IVA_COL_ESTATUS) ?? '').trim() || undefined;
-    const parsedMonth = hasMesCol ? parseMonthKey(getColumnValue(row, IVA_COL_MES)) : null;
+    const rawMesVal = mesColKey ? row[mesColKey] : undefined;
+    let parsedMonth = mesColKey ? parseMonthKey(rawMesVal, mesDateOrder) : null;
+    if (parsedMonth) {
+      lastValidMonth = parsedMonth.key !== 'acumulado' ? parsedMonth : null;
+    } else if (
+      mesColKey &&
+      (rawMesVal === '' || rawMesVal === null || rawMesVal === undefined) &&
+      lastValidMonth
+    ) {
+      parsedMonth = lastValidMonth;
+    }
 
     const pKeyRow = parsedMonth?.key || selectedPeriodKey;
     const pLabelRow = parsedMonth?.label || selectedPeriodLabel;
@@ -1501,13 +1729,23 @@ export function parseIvaWorkbook(
 // Aliases exactos de las columnas de ISR (coinciden exactamente con los encabezados del Tablero y Base Tablero)
 const ISR_COL_SOC = [
   'Soc',
+  'Soc.',
   'Sociedad',
+  'No. Soc',
+  'No Soc',
+  'No. Soc.',
+  'N° Soc',
   'Num. Sociedad',
   'Num Sociedad',
   'No. Sociedad',
   'No Sociedad',
   'Número Sociedad',
   'Clave Sociedad',
+  'Cve Soc',
+  'Cve. Soc',
+  'Clave Soc',
+  'Empresa',
+  'CoCode',
 ];
 const ISR_COL_RAZON = [
   'Razón Social',
@@ -1517,7 +1755,37 @@ const ISR_COL_RAZON = [
   'Nombre Sociedad',
 ];
 const ISR_COL_CONTRALOR = ['Contralor', 'Contralor Responsable', 'Responsable'];
-const ISR_COL_MES = ['Mes', 'Periodo', 'Período', 'Mes Periodo', 'Mes Contable', 'Fecha', 'Month'];
+const ISR_COL_MES = [
+  'Mes',
+  'Periodo',
+  'Período',
+  'Mes Periodo',
+  'Mes / Periodo',
+  'Mes Año',
+  'Mes / Año',
+  'Año / Mes',
+  'Año Mes',
+  'Ejercicio / Mes',
+  'Ejercicio Mes',
+  'Mes Contable',
+  'Mes Fiscal',
+  'Mes Cierre',
+  'Mes de Cierre',
+  'Mes Calculo',
+  'Mes Declaracion',
+  'Meses',
+  'Periodo Contable',
+  'Periodo Fiscal',
+  'Periodo de Cierre',
+  'Per',
+  'Poper',
+  'Fecha',
+  'Fecha Contable',
+  'Fecha Cierre',
+  'F. Cierre',
+  'Fec Cierre',
+  'Month',
+];
 const ISR_COL_SDO = [
   'Sdo 22000001',
   'Saldo 22000001',
@@ -1781,11 +2049,13 @@ function parseBaseTableroIsrSheet(
   const hasProvPpCol = hasMatchingColumn(headers, ISR_COL_PROV_PP);
   const hasDeclaracionCol = hasMatchingColumn(headers, ISR_COL_DECLARACION);
   const hasDiferenciaCol = hasMatchingColumn(headers, ISR_COL_DIFERENCIA);
-  const hasMesCol = hasMatchingColumn(headers, ISR_COL_MES);
+  const mesColKey = findBestMonthColumnKey(headers, rows, ISR_COL_MES);
+  const mesDateOrder = detectColumnDateOrder(rows, mesColKey);
 
   const rawDetails: IsrRawDetailRow[] = [];
   let foundTotalRow: IsrSociedadRow | undefined;
   let fallbackContralorCount = 0;
+  let lastValidMonth: { key: string; label: string; order: number } | null = null;
 
   rows.forEach((row, idx) => {
     const rawSoc = getColumnValue(row, ISR_COL_SOC);
@@ -1862,7 +2132,17 @@ function parseBaseTableroIsrSheet(
     const parsedKpiNullable = parseNullableAccountingNumber(getColumnValue(row, ISR_COL_KPI));
     const kpiVal = parsedKpiNullable ?? 0;
     const estatus = String(getColumnValue(row, ISR_COL_ESTATUS) ?? '').trim() || undefined;
-    const parsedMonth = hasMesCol ? parseMonthKey(getColumnValue(row, ISR_COL_MES)) : null;
+    const rawMesVal = mesColKey ? row[mesColKey] : undefined;
+    let parsedMonth = mesColKey ? parseMonthKey(rawMesVal, mesDateOrder) : null;
+    if (parsedMonth) {
+      lastValidMonth = parsedMonth.key !== 'acumulado' ? parsedMonth : null;
+    } else if (
+      mesColKey &&
+      (rawMesVal === '' || rawMesVal === null || rawMesVal === undefined) &&
+      lastValidMonth
+    ) {
+      parsedMonth = lastValidMonth;
+    }
 
     const item: IsrSociedadRow = {
       id: `isr-soc-${parsedMonth?.key || selectedPeriodKey}-${numSociedad || idx}`,
@@ -2038,13 +2318,17 @@ export function parseIsrWorkbook(
   periodLabel: string,
   uploadedBy: string
 ): ParsedKpiUploadResult {
-  // 1. PRIORIDAD ABSOLUTA: Buscar la hoja "Base Tablero" (exacta o variante como "Base Tablero ISR")
+  // 1. PRIORIDAD ABSOLUTA: Buscar la hoja "Base Tablero", "Base", "Base ISR" o variante
   const baseTableroSheetName =
     workbook.SheetNames.find((name) => {
       const n = normalizeText(name);
-      return n === 'base tablero' || n === 'basetablero';
+      return n === 'base tablero' || n === 'basetablero' || n === 'base tablero isr';
     }) ||
-    workbook.SheetNames.find((name) => normalizeText(name).includes('base tablero'));
+    workbook.SheetNames.find((name) => normalizeText(name).includes('base tablero')) ||
+    workbook.SheetNames.find((name) => {
+      const n = normalizeText(name);
+      return n === 'base' || n === 'base isr' || n.includes('base isr');
+    });
 
   if (baseTableroSheetName) {
     return parseBaseTableroIsrSheet(
@@ -2057,7 +2341,144 @@ export function parseIsrWorkbook(
     );
   }
 
-  // 2. Respaldo compatible con plantilla clásica de 2 hojas (1. Resumen Contralor y 2. Detalle Sociedad)
+  // 2. PRIORIDAD 2: Buscar hoja con estructura tipo Base (Soc + columnas ISR, priorizando si tiene columna Mes/Periodo)
+  let candidateBaseWithMes: string | null = null;
+  let candidateBaseWithoutMes: string | null = null;
+  for (const name of workbook.SheetNames) {
+    const sheet = workbook.Sheets[name];
+    const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' });
+    if (matrix.length < 2) continue;
+    const hIdx = findHeaderRowIndex(matrix, [
+      'soc',
+      'sociedad',
+      'razon social',
+      'contralor',
+      '22000001',
+      'provision',
+      'declaracion',
+      'diferencia',
+      'kpi',
+      'mes',
+      'periodo',
+    ]);
+    const { headers, rows } = matrixToObjects(matrix, hIdx, true);
+    if (rows.length === 0) continue;
+    const hasBaseCols =
+      hasMatchingColumn(headers, ISR_COL_SOC) &&
+      (hasMatchingColumn(headers, ISR_COL_SDO) ||
+        hasMatchingColumn(headers, ISR_COL_DIFERENCIA) ||
+        hasMatchingColumn(headers, ISR_COL_DECLARACION) ||
+        hasMatchingColumn(headers, ISR_COL_PROV_PP));
+    if (!hasBaseCols) continue;
+    const mKey = findBestMonthColumnKey(headers, rows, ISR_COL_MES);
+    if (mKey && rows.some((r) => {
+      const pm = parseMonthKey(r[mKey]);
+      return Boolean(pm && pm.key !== 'acumulado');
+    })) {
+      candidateBaseWithMes = name;
+      break;
+    }
+    if (!candidateBaseWithoutMes) {
+      candidateBaseWithoutMes = name;
+    }
+  }
+
+  const detectedBaseSheet =
+    candidateBaseWithMes || (workbook.SheetNames.length === 1 ? candidateBaseWithoutMes : null);
+  if (detectedBaseSheet) {
+    return parseBaseTableroIsrSheet(
+      detectedBaseSheet,
+      workbook.Sheets[detectedBaseSheet],
+      filename,
+      periodKey,
+      periodLabel,
+      uploadedBy
+    );
+  }
+
+  // 3. PRIORIDAD 3: Hojas individuales por mes (ej. pestañas "Enero", "Febrero 2026", etc.)
+  const monthNamedSheets = workbook.SheetNames
+    .map((name) => ({ name, parsedMonth: parseMonthKey(name) }))
+    .filter((entry): entry is { name: string; parsedMonth: { key: string; label: string; order: number } } =>
+      Boolean(entry.parsedMonth && entry.parsedMonth.key !== 'acumulado')
+    );
+
+  if (monthNamedSheets.length > 0 && monthNamedSheets.length >= Math.min(2, workbook.SheetNames.length)) {
+    const batchPeriods: Record<string, IsrPeriodOverrideData> = {};
+    const allRawSocDetails: IsrRawDetailRow[] = [];
+    const warnings: string[] = [];
+    const detectedSheets: string[] = [];
+    const sortedMonthSheets = [...monthNamedSheets].sort(
+      (a, b) => a.parsedMonth.order - b.parsedMonth.order
+    );
+
+    for (const { name, parsedMonth } of sortedMonthSheets) {
+      try {
+        const singleWb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(singleWb, workbook.Sheets[name], name);
+        const res = parseIsrWorkbook(singleWb, filename, parsedMonth.key, parsedMonth.label, uploadedBy);
+        const pPayload = (res.batchPeriods?.[parsedMonth.key] || res.payload) as IsrPeriodOverrideData;
+        if (pPayload && (pPayload.contralorRows?.length || pPayload.sociedadRows?.length)) {
+          batchPeriods[parsedMonth.key] = pPayload;
+          detectedSheets.push(`${name} -> ${parsedMonth.label}`);
+          (pPayload.sociedadRows || []).forEach((sRow) => {
+            allRawSocDetails.push({
+              row: sRow,
+              kpiValid: sRow.kpi > 0,
+              monthKey: parsedMonth.key,
+              monthLabel: parsedMonth.label,
+              monthOrder: parsedMonth.order,
+            });
+          });
+        }
+      } catch {
+        // Ignorar pestañas mensuales vacías o sin columnas ISR
+      }
+    }
+
+    const loadedMonthKeys = Object.keys(batchPeriods);
+    if (loadedMonthKeys.length > 0) {
+      let acumuladoPayload: IsrPeriodOverrideData;
+      if (allRawSocDetails.length > 0) {
+        acumuladoPayload = buildIsrPeriodPayloadFromRawRows(
+          allRawSocDetails,
+          'acumulado',
+          'Acumulado (Todos los meses)',
+          filename,
+          uploadedBy,
+          loadedMonthKeys.length > 1
+        );
+      } else {
+        const firstPayload = batchPeriods[loadedMonthKeys[0]];
+        acumuladoPayload = {
+          ...firstPayload,
+          meta: {
+            ...firstPayload.meta,
+            periodKey: 'acumulado',
+            periodLabel: 'Acumulado (Todos los meses)',
+          },
+        };
+      }
+      batchPeriods.acumulado = acumuladoPayload;
+
+      return {
+        kpiId: 'rubro-isr',
+        periodKey: loadedMonthKeys.length === 1 ? loadedMonthKeys[0] : 'acumulado',
+        periodLabel:
+          loadedMonthKeys.length === 1
+            ? batchPeriods[loadedMonthKeys[0]].meta?.periodLabel || loadedMonthKeys[0]
+            : `Acumulado + ${loadedMonthKeys.length} meses`,
+        payload: acumuladoPayload,
+        warnings,
+        detectedSheets,
+        sourceSheetName: sortedMonthSheets.map((s) => s.name).join(', '),
+        batchPeriods,
+      };
+    }
+  }
+
+  // 4. Respaldo compatible con plantilla clásica de 2 hojas (1. Resumen Contralor y 2. Detalle Sociedad),
+  //    con soporte completo para columna Mes/Periodo en cualquiera de ambas hojas
   const warnings: string[] = [];
   const detectedSheets: string[] = [];
 
@@ -2065,6 +2486,11 @@ export function parseIsrWorkbook(
   let contralorTotal: IsrContralorRow | undefined;
   let sociedadRows: IsrSociedadRow[] | undefined;
   let sociedadTotal: IsrSociedadRow | undefined;
+  const sociedadRawByMonth: IsrRawDetailRow[] = [];
+  const contralorMonthlyMap = new Map<
+    string,
+    { label: string; order: number; rows: IsrContralorRow[]; total?: IsrContralorRow }
+  >();
 
   for (const sheetName of workbook.SheetNames) {
     const sheet = workbook.Sheets[sheetName];
@@ -2081,12 +2507,16 @@ export function parseIsrWorkbook(
       'declaracion',
       'diferencia',
       'kpi',
+      'mes',
+      'periodo',
     ]);
     const { headers, rows } = matrixToObjects(matrix, headerIdx, true);
     if (rows.length === 0) continue;
 
     const normSheet = normalizeText(sheetName);
     const normHeaders = headers.map((h) => normalizeText(h));
+    const mesColKey = findBestMonthColumnKey(headers, rows, ISR_COL_MES);
+    const mesDateOrder = detectColumnDateOrder(rows, mesColKey);
 
     const hasSocColumns =
       normHeaders.some((h) => h.includes('razon social') || h.includes('denominacion')) ||
@@ -2105,23 +2535,62 @@ export function parseIsrWorkbook(
     if (hasSocColumns || normSheet.includes('sociedad') || normSheet.startsWith('2')) {
       const parsed: IsrSociedadRow[] = [];
       let foundTotal: IsrSociedadRow | undefined;
+      let lastValidMonth: { key: string; label: string; order: number } | null = null;
 
       rows.forEach((row, idx) => {
         const numSociedad = String(getColumnValue(row, ISR_COL_SOC) ?? '').trim();
         const razonSocial = String(getColumnValue(row, ISR_COL_RAZON) ?? '').trim();
-        let contralor = String(getColumnValue(row, ISR_COL_CONTRALOR) ?? '').trim();
+        const rawContralor = String(getColumnValue(row, ISR_COL_CONTRALOR) ?? '').trim();
+        let contralor = rawContralor;
         if (!contralor && numSociedad && SOCIEDAD_FALLBACK_CONTRALOR[numSociedad]) {
           contralor = SOCIEDAD_FALLBACK_CONTRALOR[numSociedad];
         }
         const sdo = parseAccountingNumber(getColumnValue(row, ISR_COL_SDO));
         const diferencia = parseAccountingNumber(getColumnValue(row, ISR_COL_DIFERENCIA));
+        const parsedKpiNullable = parseNullableAccountingNumber(getColumnValue(row, ISR_COL_KPI));
+
+        if (isTotalRowLabel(numSociedad) || isTotalRowLabel(razonSocial) || isTotalRowLabel(rawContralor)) {
+          const itemTotal: IsrSociedadRow = {
+            id: `isr-soc-total-${periodKey}`,
+            numSociedad: 'Total',
+            razonSocial: '',
+            periodo: periodLabel,
+            mes: periodLabel,
+            sdo22000001: sdo,
+            cta22000001: sdo,
+            provisionIsrAnual: parseNullableAccountingNumber(getColumnValue(row, ISR_COL_PROV_ANUAL)),
+            movimientosConciliacion: parseNullableAccountingNumber(getColumnValue(row, ISR_COL_MOV_CONC)),
+            totalMovConciliados: parseNullableAccountingNumber(getColumnValue(row, ISR_COL_TOTAL_MOV)),
+            provPpIsr: parseNullableAccountingNumber(getColumnValue(row, ISR_COL_PROV_PP)),
+            declaracion: parseNullableAccountingNumber(getColumnValue(row, ISR_COL_DECLARACION)),
+            diferencia,
+            diferenciaReal: diferencia,
+            kpi: parsedKpiNullable ?? 0,
+          };
+          foundTotal = itemTotal;
+          return;
+        }
+
+        if (!numSociedad && !razonSocial) return;
+
+        const rawMesVal = mesColKey ? row[mesColKey] : undefined;
+        let parsedMonth = mesColKey ? parseMonthKey(rawMesVal, mesDateOrder) : null;
+        if (parsedMonth) {
+          lastValidMonth = parsedMonth.key !== 'acumulado' ? parsedMonth : null;
+        } else if (
+          mesColKey &&
+          (rawMesVal === '' || rawMesVal === null || rawMesVal === undefined) &&
+          lastValidMonth
+        ) {
+          parsedMonth = lastValidMonth;
+        }
 
         const item: IsrSociedadRow = {
-          id: `isr-soc-${periodKey}-${numSociedad || idx}`,
+          id: `isr-soc-${parsedMonth?.key || periodKey}-${numSociedad || idx}`,
           numSociedad: numSociedad || String(idx + 1),
           razonSocial: razonSocial || (numSociedad ? SOCIEDAD_FALLBACK_RAZON[numSociedad] || '' : ''),
-          periodo: periodLabel,
-          mes: periodLabel,
+          periodo: parsedMonth?.label || periodLabel,
+          mes: parsedMonth?.label || periodLabel,
           sdo22000001: sdo,
           cta22000001: sdo,
           provisionIsrAnual: parseNullableAccountingNumber(getColumnValue(row, ISR_COL_PROV_ANUAL)),
@@ -2131,16 +2600,19 @@ export function parseIsrWorkbook(
           declaracion: parseNullableAccountingNumber(getColumnValue(row, ISR_COL_DECLARACION)),
           diferencia,
           diferenciaReal: diferencia,
-          kpi: parseAccountingNumber(getColumnValue(row, ISR_COL_KPI)),
+          kpi: parsedKpiNullable ?? 0,
           contralor: contralor || undefined,
           estatus: String(getColumnValue(row, ISR_COL_ESTATUS) ?? '').trim() || undefined,
         };
 
-        if (isTotalRowLabel(numSociedad) || isTotalRowLabel(razonSocial)) {
-          foundTotal = { ...item, numSociedad: 'Total', razonSocial: '' };
-        } else if (numSociedad || razonSocial) {
-          parsed.push(item);
-        }
+        parsed.push(item);
+        sociedadRawByMonth.push({
+          row: item,
+          kpiValid: parsedKpiNullable !== null,
+          monthKey: parsedMonth?.key ?? null,
+          monthLabel: parsedMonth?.label ?? null,
+          monthOrder: parsedMonth?.order ?? 0,
+        });
       });
 
       if (parsed.length > 0) {
@@ -2172,6 +2644,7 @@ export function parseIsrWorkbook(
     if (hasContralorColumn || normSheet.includes('contralor') || normSheet.startsWith('1')) {
       const parsed: IsrContralorRow[] = [];
       let foundTotal: IsrContralorRow | undefined;
+      let lastValidMonth: { key: string; label: string; order: number } | null = null;
 
       rows.forEach((row, idx) => {
         const label = String(getColumnValue(row, ISR_COL_CONTRALOR) ?? '').trim();
@@ -2179,12 +2652,24 @@ export function parseIsrWorkbook(
         const sdo = parseAccountingNumber(getColumnValue(row, ISR_COL_SDO));
         const diferencia = parseAccountingNumber(getColumnValue(row, ISR_COL_DIFERENCIA));
 
+        const rawMesVal = mesColKey ? row[mesColKey] : undefined;
+        let parsedMonth = mesColKey ? parseMonthKey(rawMesVal, mesDateOrder) : null;
+        if (parsedMonth) {
+          lastValidMonth = parsedMonth.key !== 'acumulado' ? parsedMonth : null;
+        } else if (
+          mesColKey &&
+          (rawMesVal === '' || rawMesVal === null || rawMesVal === undefined) &&
+          lastValidMonth
+        ) {
+          parsedMonth = lastValidMonth;
+        }
+
         const item: IsrContralorRow = {
-          id: `isr-c-${periodKey}-${idx}`,
+          id: `isr-c-${parsedMonth?.key || periodKey}-${idx}`,
           rowLabel: label,
           contralor: label,
-          periodo: periodLabel,
-          mes: periodLabel,
+          periodo: parsedMonth?.label || periodLabel,
+          mes: parsedMonth?.label || periodLabel,
           sociedadesACargo: parseAccountingNumber(
             getColumnValue(row, ['Sociedades a Cargo', 'No. Sociedades', 'No Sociedades', 'Num de sociedades'])
           ),
@@ -2202,9 +2687,29 @@ export function parseIsrWorkbook(
         };
 
         if (isTotalRowLabel(label)) {
-          foundTotal = { ...item, rowLabel: 'TOTAL', contralor: 'TOTAL' };
+          const totalItem = { ...item, rowLabel: 'TOTAL', contralor: 'TOTAL' };
+          if (parsedMonth && parsedMonth.key !== 'acumulado') {
+            const grp = contralorMonthlyMap.get(parsedMonth.key) || {
+              label: parsedMonth.label,
+              order: parsedMonth.order,
+              rows: [],
+            };
+            grp.total = totalItem;
+            contralorMonthlyMap.set(parsedMonth.key, grp);
+          } else {
+            foundTotal = totalItem;
+          }
         } else {
           parsed.push(item);
+          if (parsedMonth && parsedMonth.key !== 'acumulado') {
+            const grp = contralorMonthlyMap.get(parsedMonth.key) || {
+              label: parsedMonth.label,
+              order: parsedMonth.order,
+              rows: [],
+            };
+            grp.rows.push(item);
+            contralorMonthlyMap.set(parsedMonth.key, grp);
+          }
         }
       });
 
@@ -2234,6 +2739,177 @@ export function parseIsrWorkbook(
         detectedSheets.push(`${sheetName} -> 1. Resumen por Contralor (${parsed.length} filas)`);
       }
     }
+  }
+
+  // Si hay meses detectados en la hoja de Sociedades (o Contralores), generar lote mensual + Acumulado
+  const socMonthGroups = new Map<string, { label: string; order: number; items: IsrRawDetailRow[] }>();
+  for (const d of sociedadRawByMonth) {
+    if (d.monthKey && d.monthKey !== 'acumulado') {
+      const grp = socMonthGroups.get(d.monthKey) || {
+        label: d.monthLabel || d.monthKey,
+        order: d.monthOrder,
+        items: [],
+      };
+      grp.items.push(d);
+      socMonthGroups.set(d.monthKey, grp);
+    }
+  }
+
+  if (socMonthGroups.size >= 1) {
+    const batchPeriods: Record<string, IsrPeriodOverrideData> = {};
+    const sortedSocMonths = Array.from(socMonthGroups.entries()).sort((a, b) => a[1].order - b[1].order);
+    for (const [mKey, grp] of sortedSocMonths) {
+      const hasDup = new Set(grp.items.map((i) => i.row.numSociedad)).size < grp.items.length;
+      const monthPayload = buildIsrPeriodPayloadFromRawRows(
+        grp.items,
+        mKey,
+        grp.label,
+        filename,
+        uploadedBy,
+        hasDup
+      );
+      const explicitC = contralorMonthlyMap.get(mKey);
+      if (explicitC?.rows.length) {
+        monthPayload.contralorRows = explicitC.rows;
+        monthPayload.contralorTotal = explicitC.total || monthPayload.contralorTotal;
+      }
+      batchPeriods[mKey] = monthPayload;
+    }
+
+    const acumPayload = buildIsrPeriodPayloadFromRawRows(
+      sociedadRawByMonth,
+      'acumulado',
+      'Acumulado (Todos los meses)',
+      filename,
+      uploadedBy,
+      sortedSocMonths.length > 1
+    );
+    batchPeriods.acumulado = acumPayload;
+
+    const monthLabels = sortedSocMonths.map(([, g]) => g.label).join(', ');
+    return {
+      kpiId: 'rubro-isr',
+      periodKey: sortedSocMonths.length === 1 ? sortedSocMonths[0][0] : 'acumulado',
+      periodLabel:
+        sortedSocMonths.length === 1
+          ? sortedSocMonths[0][1].label
+          : `Acumulado + ${sortedSocMonths.length} meses (${monthLabels})`,
+      payload: acumPayload,
+      warnings,
+      detectedSheets,
+      batchPeriods,
+    };
+  }
+
+  if (contralorMonthlyMap.size >= 1) {
+    const batchPeriods: Record<string, IsrPeriodOverrideData> = {};
+    const sortedCMonths = Array.from(contralorMonthlyMap.entries()).sort((a, b) => a[1].order - b[1].order);
+    for (const [mKey, grp] of sortedCMonths) {
+      const cRows = grp.rows;
+      const sdoSum = cRows.reduce((a, b) => a + b.sdo22000001, 0);
+      const diffSum = cRows.reduce((a, b) => a + b.diferencia, 0);
+      const cTotal: IsrContralorRow = grp.total || {
+        id: `isr-c-total-${mKey}`,
+        rowLabel: 'TOTAL',
+        contralor: 'TOTAL',
+        periodo: grp.label,
+        mes: grp.label,
+        sociedadesACargo: cRows.reduce((a, b) => a + b.sociedadesACargo, 0),
+        provisionIsrAnual: cRows.reduce((a, b) => a + (b.provisionIsrAnual ?? 0), 0),
+        movimientosConciliacion: cRows.reduce((a, b) => a + (b.movimientosConciliacion ?? 0), 0),
+        totalMovConciliados: cRows.reduce((a, b) => a + (b.totalMovConciliados ?? 0), 0),
+        sdo22000001: sdoSum,
+        cta22000001: sdoSum,
+        provPpIsr: cRows.reduce((a, b) => a + (b.provPpIsr ?? 0), 0),
+        declaracion: cRows.reduce((a, b) => a + (b.declaracion ?? 0), 0),
+        imptosConsolidacion: null,
+        diferencia: diffSum,
+        diferenciaReal: diffSum,
+        kpi: cRows.length > 0 ? Number((cRows.reduce((a, b) => a + b.kpi, 0) / cRows.length).toFixed(1)) : 0,
+      };
+      batchPeriods[mKey] = {
+        contralorRows: cRows,
+        contralorTotal: cTotal,
+        sociedadRows,
+        sociedadTotal,
+        kpi: cTotal.kpi,
+        meta: {
+          updatedAt: new Date().toISOString(),
+          filename,
+          uploadedBy,
+          periodKey: mKey,
+          periodLabel: grp.label,
+          rowCounts: {
+            contralor: cRows.length,
+            sociedad: sociedadRows?.length || 0,
+          },
+          kpiSummary: cTotal.kpi,
+        },
+      };
+    }
+
+    const firstPayload = batchPeriods[sortedCMonths[0][0]];
+    const allCRows = sortedCMonths.flatMap(([, g]) => g.rows);
+    const acumSdo = allCRows.reduce((a, b) => a + b.sdo22000001, 0);
+    const acumDiff = allCRows.reduce((a, b) => a + b.diferencia, 0);
+    const acumKpi =
+      allCRows.length > 0
+        ? Number((allCRows.reduce((a, b) => a + b.kpi, 0) / allCRows.length).toFixed(1))
+        : 0;
+    const acumContralorTotal: IsrContralorRow = {
+      id: 'isr-c-total-acumulado',
+      rowLabel: 'TOTAL',
+      contralor: 'TOTAL',
+      periodo: 'Acumulado',
+      mes: 'Acumulado',
+      sociedadesACargo: firstPayload.contralorTotal?.sociedadesACargo ?? 0,
+      provisionIsrAnual: allCRows.reduce((a, b) => a + (b.provisionIsrAnual ?? 0), 0),
+      movimientosConciliacion: allCRows.reduce((a, b) => a + (b.movimientosConciliacion ?? 0), 0),
+      totalMovConciliados: allCRows.reduce((a, b) => a + (b.totalMovConciliados ?? 0), 0),
+      sdo22000001: acumSdo,
+      cta22000001: acumSdo,
+      provPpIsr: allCRows.reduce((a, b) => a + (b.provPpIsr ?? 0), 0),
+      declaracion: allCRows.reduce((a, b) => a + (b.declaracion ?? 0), 0),
+      imptosConsolidacion: null,
+      diferencia: acumDiff,
+      diferenciaReal: acumDiff,
+      kpi: acumKpi,
+    };
+
+    const acumPayload: IsrPeriodOverrideData = {
+      contralorRows: contralorRows || firstPayload.contralorRows,
+      contralorTotal: contralorTotal || acumContralorTotal,
+      sociedadRows,
+      sociedadTotal,
+      kpi: (contralorTotal || acumContralorTotal).kpi,
+      meta: {
+        updatedAt: new Date().toISOString(),
+        filename,
+        uploadedBy,
+        periodKey: 'acumulado',
+        periodLabel: 'Acumulado (Todos los meses)',
+        rowCounts: {
+          contralor: (contralorRows || firstPayload.contralorRows)?.length || 0,
+          sociedad: sociedadRows?.length || 0,
+        },
+        kpiSummary: (contralorTotal || acumContralorTotal).kpi,
+      },
+    };
+    batchPeriods.acumulado = acumPayload;
+
+    const monthLabels = sortedCMonths.map(([, g]) => g.label).join(', ');
+    return {
+      kpiId: 'rubro-isr',
+      periodKey: sortedCMonths.length === 1 ? sortedCMonths[0][0] : 'acumulado',
+      periodLabel:
+        sortedCMonths.length === 1
+          ? sortedCMonths[0][1].label
+          : `Acumulado + ${sortedCMonths.length} meses (${monthLabels})`,
+      payload: acumPayload,
+      warnings,
+      detectedSheets,
+      batchPeriods,
+    };
   }
 
   if (!contralorRows && sociedadRows && sociedadRows.some((r) => Boolean(r.contralor))) {

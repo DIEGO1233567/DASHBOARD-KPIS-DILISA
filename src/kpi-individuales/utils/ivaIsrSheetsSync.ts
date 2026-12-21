@@ -109,21 +109,23 @@ function scoreIsrTab(tab: InspectedSheetTab): number {
   const n = normalizeText(tab.title);
   let score = 0;
   if (n === 'base tablero' || n === 'basetablero' || n === 'base tablero isr') score += 50;
-  else if (n.includes('base tablero')) score += 42;
-  else if (n === 'base' || n === 'base isr') score += 35;
+  else if (n.includes('base tablero')) score += 45;
+  else if (n === 'base' || n === 'base isr') score += 42;
+  else if (n.includes('base')) score += 26;
   else if (n.includes('sociedad')) score += 18;
   else if (n.includes('contralor')) score += 16;
 
   const previewText = (tab.previewRows || [])
-    .slice(0, 6)
+    .slice(0, 8)
     .flat()
     .map((c) => normalizeText(c))
     .join(' ');
   if (previewText.includes('22000001')) score += 25;
   if (previewText.includes('provision')) score += 12;
   if (previewText.includes('declaracion')) score += 10;
-  if (previewText.includes('sociedad') || previewText.includes('razon social')) score += 10;
+  if (previewText.includes('sociedad') || previewText.includes('razon social') || previewText.includes('soc')) score += 10;
   if (previewText.includes('contralor')) score += 8;
+  if (previewText.includes('mes') || previewText.includes('periodo')) score += 12;
   if (previewText.includes('kpi')) score += 5;
   if (!tab.hidden) score += 2;
   if ((tab.rowCount || 0) > 2) score += 2;
@@ -281,7 +283,8 @@ export async function syncKpiFromGoogleSheets(
           uploadedBy
         );
         const periodsMap = normalizeParsedToPeriodsMap(parsed);
-        if (Object.keys(periodsMap).length > 0) {
+        const hasMonthlyPeriods = Object.keys(periodsMap).some((k) => k !== 'acumulado');
+        if (Object.keys(periodsMap).length > 0 && (hasMonthlyPeriods || rankedTabs.length <= 1)) {
           return { kpiId, periodsMap, sheetTitle, parsed };
         }
       }
@@ -291,8 +294,8 @@ export async function syncKpiFromGoogleSheets(
     }
   }
 
-  // Fallback path: fetch remaining non-empty tabs (e.g. 2-sheet Contralor + Sociedad) and combine
-  const remainingTabs = rankedTabs.slice(1, 6);
+  // Fallback path: fetch remaining non-empty tabs (e.g. Base tab, monthly tabs, or 2-sheet Contralor + Sociedad) and combine
+  const remainingTabs = rankedTabs.slice(1, 16).filter((t) => (t.rowCount ?? 1) > 0);
   const restResults = await Promise.allSettled(
     remainingTabs.map(async (tab) => {
       const values = await fetchTabValuesMatrix(fileId, tab, headers, hasToken, kpiLabel);
@@ -354,9 +357,9 @@ function writeLocalKpiDbPeriods(
   kpiId: SupportedSheetKpiId,
   periodsMap: Record<string, IvaPeriodOverrideData | IsrPeriodOverrideData>
 ): void {
+  const now = new Date().toISOString();
+  let current: KpiDatabaseState = { version: 1, updatedAt: now, kpis: {}, history: [] };
   try {
-    const now = new Date().toISOString();
-    let current: KpiDatabaseState = { version: 1, updatedAt: now, kpis: {}, history: [] };
     const raw = localStorage.getItem(LOCAL_KPI_DB_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<KpiDatabaseState>;
@@ -409,11 +412,14 @@ function writeLocalKpiDbPeriods(
 
     localStorage.setItem(LOCAL_KPI_DB_STORAGE_KEY, JSON.stringify(current));
   } catch {
-    // ignore storage errors
+    // Asegurar que current.kpis[kpiId] quede disponible en memoria aunque localStorage falle por cuota
+    if (!current.kpis[kpiId]) {
+      current.kpis[kpiId] = { kpiId, updatedAt: now, periods: { ...periodsMap } };
+    }
   }
 
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent(KPI_DB_UPDATED_EVENT, { detail: { kpiId } }));
+    window.dispatchEvent(new CustomEvent(KPI_DB_UPDATED_EVENT, { detail: { kpiId, state: current } }));
   }
 }
 
@@ -474,9 +480,13 @@ export async function persistKpiPeriods(
       }
     }
     if (latestState) {
-      localStorage.setItem(LOCAL_KPI_DB_STORAGE_KEY, JSON.stringify(latestState));
+      try {
+        localStorage.setItem(LOCAL_KPI_DB_STORAGE_KEY, JSON.stringify(latestState));
+      } catch {
+        // ignore storage quota errors
+      }
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent(KPI_DB_UPDATED_EVENT, { detail: { kpiId } }));
+        window.dispatchEvent(new CustomEvent(KPI_DB_UPDATED_EVENT, { detail: { kpiId, state: latestState } }));
       }
     }
   } catch {

@@ -8,7 +8,13 @@ import {
   ArrowDownLeft
 } from 'lucide-react';
 import { AreaResponsableSummary, AsociadoRecord } from '../types';
-import { roundKpiToOneDecimal, formatKpi, getKpiBadgeStyle, getKpiDotColor } from '../utils/excelParser';
+import {
+  roundKpiToOneDecimal,
+  formatKpi,
+  getKpiBadgeStyle,
+  getKpiDotColor,
+  getQuarterFromRecord,
+} from '../utils/excelParser';
 import { getKpiSemaforo } from './AreaResponsableTable';
 
 interface AsociadosMetricsCardsProps {
@@ -30,17 +36,27 @@ export const AsociadosMetricsCards: React.FC<AsociadosMetricsCardsProps> = ({
   });
   const totalAsociados = uniqueAsociadosSet.size || records.length;
   
-  // KPI average calculation (dinámico sobre registros cargados)
+  // KPI average calculation (dinámico sobre registros cargados, priorizando el trimestre más reciente disponible)
   const promedioKpi = React.useMemo(() => {
     if (records.length === 0) return 0;
-    const hasQ3 = records.some(r => r.quarter === 'Q3' || (typeof r.q3 === 'number' && r.q3 > 0));
+    const hasQ4 = records.some(r => getQuarterFromRecord(r) === 'Q4' || (typeof r.q4 === 'number' && r.q4 > 0));
+    const hasQ3 = records.some(r => getQuarterFromRecord(r) === 'Q3' || (typeof r.q3 === 'number' && r.q3 > 0));
+    const activeQuarter: 'Q4' | 'Q3' | null = hasQ4 ? 'Q4' : hasQ3 ? 'Q3' : null;
     let sum = 0;
     let count = 0;
     records.forEach(r => {
-      if (hasQ3) {
+      if (activeQuarter === 'Q4') {
+        const q4Val = typeof r.q4 === 'number' && !isNaN(r.q4) && r.q4 > 0
+          ? r.q4
+          : (getQuarterFromRecord(r) === 'Q4' && typeof r.promedioFinal === 'number' && r.promedioFinal > 0 ? r.promedioFinal : 0);
+        if (q4Val > 0) {
+          sum += q4Val;
+          count += 1;
+        }
+      } else if (activeQuarter === 'Q3') {
         const q3Val = typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 > 0
           ? r.q3
-          : (r.quarter === 'Q3' && typeof r.promedioFinal === 'number' && r.promedioFinal > 0 ? r.promedioFinal : 0);
+          : (getQuarterFromRecord(r) === 'Q3' && typeof r.promedioFinal === 'number' && r.promedioFinal > 0 ? r.promedioFinal : 0);
         if (q3Val > 0) {
           sum += q3Val;
           count += 1;
@@ -74,10 +90,14 @@ export const AsociadosMetricsCards: React.FC<AsociadosMetricsCardsProps> = ({
   const totalDeudores = records.filter(r => r.tipo === 'Deudor').length;
   const totalAcreedores = records.filter(r => r.tipo === 'Acreedor').length;
 
-  // Q1 and Q2 counts computed strictly from live Google Sheets records
-  const periodCounts = React.useMemo(() => {
-    const q1Set = new Set<string>();
-    const q2Set = new Set<string>();
+  // Dynamic quarter counts (Q1, Q2, Q3, Q4) computed strictly from live Google Sheets records
+  const availablePeriods = React.useMemo(() => {
+    const quarterSets: Record<'Q1' | 'Q2' | 'Q3' | 'Q4', Set<string>> = {
+      Q1: new Set<string>(),
+      Q2: new Set<string>(),
+      Q3: new Set<string>(),
+      Q4: new Set<string>(),
+    };
 
     records.forEach(r => {
       const id = r.noAsoc !== undefined && r.noAsoc !== null && String(r.noAsoc).trim() !== ''
@@ -86,23 +106,51 @@ export const AsociadosMetricsCards: React.FC<AsociadosMetricsCardsProps> = ({
       if (!id) return;
 
       const pStr = String(r.periodo || '').toUpperCase();
-      const isQ1 = r.quarter === 'Q1' || /P0?[123]\b|Q1|ENE|FEB|MAR/i.test(pStr);
-      const isQ2 = r.quarter === 'Q2' || /P0?[456]\b|Q2|ABR|MAY|JUN/i.test(pStr);
+      const detectedQuarter = getQuarterFromRecord(r);
 
-      if (isQ1) q1Set.add(id);
-      if (isQ2) q2Set.add(id);
+      const isQ1 =
+        detectedQuarter === 'Q1' ||
+        (typeof r.q1 === 'number' && !isNaN(r.q1) && r.q1 > 0) ||
+        /P0?[123]\b|Q1|T1|1ER|ENE|FEB|MAR/i.test(pStr);
+      const isQ2 =
+        detectedQuarter === 'Q2' ||
+        (typeof r.q2 === 'number' && !isNaN(r.q2) && r.q2 > 0) ||
+        /P0?[456]\b|Q2|T2|2DO|ABR|MAY|JUN/i.test(pStr);
+      const isQ3 =
+        detectedQuarter === 'Q3' ||
+        (typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 > 0) ||
+        /P0?[789]\b|Q3|T3|3ER|JUL|AGO|SEP|SET/i.test(pStr);
+      const isQ4 =
+        detectedQuarter === 'Q4' ||
+        (typeof r.q4 === 'number' && !isNaN(r.q4) && r.q4 > 0) ||
+        /P1[012]\b|Q4|T4|4TO|OCT|NOV|DIC/i.test(pStr);
+
+      if (isQ1) quarterSets.Q1.add(id);
+      if (isQ2) quarterSets.Q2.add(id);
+      if (isQ3) quarterSets.Q3.add(id);
+      if (isQ4) quarterSets.Q4.add(id);
     });
 
-    return { q1: q1Set.size, q2: q2Set.size };
+    const withData = (['Q1', 'Q2', 'Q3', 'Q4'] as const)
+      .map(quarter => ({ quarter, count: quarterSets[quarter].size }))
+      .filter(item => item.count > 0);
+
+    return withData.length > 0
+      ? withData
+      : [
+          { quarter: 'Q1' as const, count: 0 },
+          { quarter: 'Q2' as const, count: 0 },
+        ];
   }, [records]);
 
   // Semáforo para el KPI Promedio Global
   const semaforoGlobal = getKpiSemaforo(promedioKpi);
+  const isCompactPeriodRows = availablePeriods.length > 2;
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
       
-      {/* 1. No Asociados por Periodo (Q1 y Q2) */}
+      {/* 1. No Asociados por Periodo disponible (Q1 - Q4) */}
       <div className="bg-white rounded-2xl border border-[#FBCFE8] shadow-2xs hover:shadow-md transition-shadow overflow-hidden flex flex-col justify-between">
         {/* Encabezado con formato de matrices (#8A185B con texto blanco y división) */}
         <div className="bg-[#8A185B] px-4 py-2.5 sm:py-3 flex items-center justify-between border-b border-[#75114C]">
@@ -124,22 +172,24 @@ export const AsociadosMetricsCards: React.FC<AsociadosMetricsCardsProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-pink-50/80">
-              <tr className="hover:bg-pink-50/40 transition-colors">
-                <td className="py-1 text-[14pt] font-serif font-black text-[#8A185B]">
-                  Q1
-                </td>
-                <td className="py-1 text-[20pt] font-black font-mono text-black text-right">
-                  {periodCounts.q1.toLocaleString('es-MX')}
-                </td>
-              </tr>
-              <tr className="hover:bg-pink-50/40 transition-colors">
-                <td className="py-1 text-[14pt] font-serif font-black text-[#8A185B]">
-                  Q2
-                </td>
-                <td className="py-1 text-[20pt] font-black font-mono text-black text-right">
-                  {periodCounts.q2.toLocaleString('es-MX')}
-                </td>
-              </tr>
+              {availablePeriods.map(({ quarter, count }) => (
+                <tr key={quarter} className="hover:bg-pink-50/40 transition-colors">
+                  <td
+                    className={`font-serif font-black text-[#8A185B] ${
+                      isCompactPeriodRows ? 'py-0.5 text-[12pt]' : 'py-1 text-[14pt]'
+                    }`}
+                  >
+                    {quarter}
+                  </td>
+                  <td
+                    className={`font-black font-mono text-black text-right ${
+                      isCompactPeriodRows ? 'py-0.5 text-[15pt]' : 'py-1 text-[20pt]'
+                    }`}
+                  >
+                    {count.toLocaleString('es-MX')}
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>

@@ -490,13 +490,13 @@ app.get('/api/sheets/inspect', async (req, res) => {
 app.get('/api/sheets/tab-values', async (req, res) => {
   try {
     const fileId = String(req.query.fileId || '').trim();
-    const title = String(req.query.title || '').trim();
+    const title = String(req.query.title || '');
     const sheetId = req.query.sheetId !== undefined ? String(req.query.sheetId).trim() : '';
     const rowCount = Number(req.query.rowCount || 0);
     const columnCount = Number(req.query.columnCount || 0);
     const token = req.headers.authorization;
 
-    if (!fileId || !title) {
+    if (!fileId || !title.trim()) {
       return res.status(400).json({ error: 'fileId and title query parameters are required' });
     }
 

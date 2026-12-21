@@ -4,11 +4,13 @@ import {
 } from '../kpi-individuales/utils/ivaIsrSheetsSync';
 import { syncAsociadosFromGoogleSheets } from '../kpi-individuales/asociados-app/utils/googleSheetsSync';
 import { syncInterempresasFromGoogleSheets } from '../kpi-individuales/interempresas-app/utils/googleSheetsSync';
-import { saveCachedAsociados, saveCachedInterempresas } from './linkedSheetsCache';
+import { syncImssFromGoogleSheets } from '../kpi-individuales/imss-app/utils/googleSheetsSync';
+import { saveCachedAsociados, saveCachedInterempresas, saveCachedImss } from './linkedSheetsCache';
 
 export interface LinkedSyncBatchSummary {
   ivaOk: boolean;
   isrOk: boolean;
+  imssOk: boolean;
   interempresasOk: boolean;
   asociadosOk: boolean;
   succeededCount: number;
@@ -20,7 +22,7 @@ let inFlightBatchPromise: Promise<LinkedSyncBatchSummary> | null = null;
 let inFlightToken: string | undefined;
 
 /**
- * Synchronizes all linked sub-board Google Sheets in parallel (4. IVA, 5. ISR, 8. Interempresas, 9. Asociados)
+ * Synchronizes all linked sub-board Google Sheets in parallel (4. IVA, 5. ISR, 6. IMSS, 8. Interempresas, 9. Asociados)
  * so every board is immediately ready before the user navigates into KPI's individuales.
  */
 export async function syncAllSubBoardsFromGoogleSheets(
@@ -47,6 +49,11 @@ export async function syncAllSubBoardsFromGoogleSheets(
         return res;
       })(),
       (async () => {
+        const res = await syncImssFromGoogleSheets(tok);
+        await saveCachedImss(res.records, res.sheetName);
+        return res;
+      })(),
+      (async () => {
         const res = await syncInterempresasFromGoogleSheets(tok);
         await saveCachedInterempresas(res.records, res.sheetName);
         return res;
@@ -58,7 +65,7 @@ export async function syncAllSubBoardsFromGoogleSheets(
       })(),
     ]);
 
-    const labels = ['4. IVA', '5. ISR', '8. Interempresas', '9. Asociados'];
+    const labels = ['4. IVA', '5. ISR', '6. IMSS, SAR e Infonavit', '8. Interempresas', '9. Asociados'];
     const errors: string[] = [];
     results.forEach((r, idx) => {
       if (r.status === 'rejected') {
@@ -69,17 +76,19 @@ export async function syncAllSubBoardsFromGoogleSheets(
 
     const ivaOk = results[0].status === 'fulfilled';
     const isrOk = results[1].status === 'fulfilled';
-    const interempresasOk = results[2].status === 'fulfilled';
-    const asociadosOk = results[3].status === 'fulfilled';
-    const succeededCount = [ivaOk, isrOk, interempresasOk, asociadosOk].filter(Boolean).length;
+    const imssOk = results[2].status === 'fulfilled';
+    const interempresasOk = results[3].status === 'fulfilled';
+    const asociadosOk = results[4].status === 'fulfilled';
+    const succeededCount = [ivaOk, isrOk, imssOk, interempresasOk, asociadosOk].filter(Boolean).length;
 
     return {
       ivaOk,
       isrOk,
+      imssOk,
       interempresasOk,
       asociadosOk,
       succeededCount,
-      failedCount: 4 - succeededCount,
+      failedCount: 5 - succeededCount,
       errors,
     };
   })();

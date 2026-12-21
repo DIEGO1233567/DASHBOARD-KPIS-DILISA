@@ -258,7 +258,11 @@ export const KpiDatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ c
         const serverHas = Boolean(serverRec?.periods && Object.keys(serverRec.periods).length > 0);
         const localHas = Boolean(localRec?.periods && Object.keys(localRec.periods).length > 0);
 
-        if (serverHas) {
+        if (serverHas && localHas) {
+          const serverTime = Date.parse(serverRec?.updatedAt || '') || 0;
+          const localTime = Date.parse(localRec?.updatedAt || '') || 0;
+          mergedKpis[kpiId] = localTime > serverTime ? localRec : serverRec;
+        } else if (serverHas) {
           mergedKpis[kpiId] = serverRec;
         } else if (localHas) {
           mergedKpis[kpiId] = localRec;
@@ -296,7 +300,12 @@ export const KpiDatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, [refreshDb]);
 
   useEffect(() => {
-    const syncFromLocal = () => {
+    const syncFromLocal = (evt?: Event) => {
+      const customEvt = evt as CustomEvent<{ state?: KpiDatabaseState }> | undefined;
+      if (customEvt?.detail?.state && customEvt.detail.state.kpis) {
+        setDbState(customEvt.detail.state);
+        return;
+      }
       const local = readLocalKpiDb();
       if (local) {
         setDbState(local);

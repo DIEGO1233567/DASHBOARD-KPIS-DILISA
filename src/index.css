@@ -1,1 +1,6 @@
 @import "tailwindcss";
+
+.font-serif-title {
+  font-family: 'Playfair Display', Georgia, Cambria, 'Times New Roman', serif;
+}
+

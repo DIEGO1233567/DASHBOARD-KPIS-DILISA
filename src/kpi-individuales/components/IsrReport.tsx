@@ -141,10 +141,15 @@ export const IsrReport: React.FC<IsrReportProps> = ({
 }) => {
   const { unit } = useCurrencyUnit();
   const { dbState } = useKpiDatabase();
-  const isrDbPeriods = useMemo(
-    () => (dbState.kpis['rubro-isr']?.periods || {}) as Record<string, IsrPeriodOverrideData>,
-    [dbState.kpis]
-  );
+  const isrDbPeriods = useMemo(() => {
+    const raw = (dbState.kpis['rubro-isr']?.periods || {}) as Record<string, IsrPeriodOverrideData>;
+    const normalized: Record<string, IsrPeriodOverrideData> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (!v) continue;
+      normalized[k.trim().toLowerCase()] = v;
+    }
+    return normalized;
+  }, [dbState.kpis]);
   const hasIsrData = Object.keys(isrDbPeriods).length > 0;
   const hasIsrDataRef = useRef(false);
   hasIsrDataRef.current = hasIsrData;
@@ -227,8 +232,12 @@ export const IsrReport: React.FC<IsrReportProps> = ({
     }
   }, [performIsrSheetsSync]);
 
+  const hasIsrMonthlyData = Object.keys(isrDbPeriods).some((k) => k !== 'acumulado');
+  const hasIsrMonthlyDataRef = useRef(false);
+  hasIsrMonthlyDataRef.current = hasIsrMonthlyData;
+
   useEffect(() => {
-    if (!hasIsrDataRef.current) {
+    if (!hasIsrDataRef.current || (!hasIsrMonthlyDataRef.current && isDriveTokenValid(loadDriveConfig()))) {
       void performIsrSheetsSync();
     }
   }, [performIsrSheetsSync]);

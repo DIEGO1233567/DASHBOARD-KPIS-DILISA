@@ -43,6 +43,7 @@ import { useKpiDatabase } from '../context/KpiDatabaseContext';
 import type { IsrPeriodOverrideData, IvaPeriodOverrideData } from '../types/kpiDatabase';
 import InterempresasApp from '../interempresas-app/App';
 import AsociadosApp from '../asociados-app/App';
+import ImssApp from '../imss-app/App';
 
 export type DashboardTab = 'indice' | 'iva' | 'isr' | 'pagos-anticipados' | 'interempresas' | 'asociados' | 'cuentas-mayor' | 'imss' | 'aclaraciones';
 
@@ -468,7 +469,10 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
             {/* 6. IMSS, SAR E INFONAVIT */}
             <button
               type="button"
-              onClick={() => setActiveDashboardTab('imss')}
+              onClick={() => {
+                setActiveDashboardTab('imss');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black transition-all cursor-pointer shadow-xs relative ${
                 activeDashboardTab === 'imss'
                   ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
@@ -624,15 +628,18 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
       )}
 
       {activeDashboardTab === 'imss' && (
-        <section className="animate-in fade-in duration-200">
-          <RubroEnProcesoView
-            numero={6}
-            titulo="KPI IMSS, SAR E INFONAVIT"
-            subtitulo="Conciliación de cuotas obrero-patronales, cédulas SUA/SIPARE y retenciones de seguridad social"
-            areaResponsable="Recursos Humanos y Nóminas"
-            contralorResponsable="Gustavo Espinoza Sánchez"
-            onVolver={() => setActiveDashboardTab('indice')}
-          />
+        <section className="animate-in fade-in duration-200 space-y-3">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setActiveDashboardTab('indice')}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black bg-white hover:bg-pink-50 text-[#8A185B] border border-pink-200 shadow-2xs transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Volver al Índice General</span>
+            </button>
+          </div>
+          <ImssApp />
         </section>
       )}
 
