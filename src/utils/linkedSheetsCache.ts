@@ -1,6 +1,16 @@
 import type { AsociadoRecord } from '../kpi-individuales/asociados-app/types';
 import type { IntercoRecord } from '../kpi-individuales/interempresas-app/types';
 import type { SocRecord } from '../kpi-individuales/imss-app/data/imssData';
+import type { ColumnMappingConfig, RawCuentasMayorRecord } from '../kpi-individuales/cuentas-mayor-app/types';
+import type { SheetMetadata } from '../kpi-individuales/cuentas-mayor-app/utils/excelParser';
+
+import type {
+  CarteraCreditoSheetData,
+  LigadoSheetData,
+  MercaderiasSheetData,
+  OperativosSheetsBundle,
+  ProveedoresSheetData,
+} from '../kpi-individuales/utils/rubrosSheetsSync';
 
 export const LINKED_SHEETS_UPDATED_EVENT = 'kpi-linked-sheets-updated';
 
@@ -8,7 +18,15 @@ const DB_NAME = 'kpi_linked_sheets_cache_v1';
 const DB_VERSION = 1;
 const STORE_NAME = 'sheets_cache';
 
-export type LinkedSheetCacheKey = 'asociados' | 'interempresas' | 'imss';
+export type LinkedSheetCacheKey =
+  | 'asociados'
+  | 'interempresas'
+  | 'imss'
+  | 'cuentas-mayor'
+  | 'credito'
+  | 'proveedores'
+  | 'ligado'
+  | 'mercaderias';
 
 export interface CachedSheetDataset<T> {
   key: LinkedSheetCacheKey;
@@ -17,10 +35,28 @@ export interface CachedSheetDataset<T> {
   syncedAt: string;
 }
 
+export interface CuentasMayorCachedDataset extends CachedSheetDataset<RawCuentasMayorRecord> {
+  activeMapping?: ColumnMappingConfig;
+  sheetsData?: Record<string, SheetMetadata>;
+  sheetNames?: string[];
+}
+
+export interface SinglePayloadCachedDataset<T> {
+  key: LinkedSheetCacheKey;
+  data: T;
+  sheetName: string;
+  syncedAt: string;
+}
+
 const memoryCache: {
   asociados?: CachedSheetDataset<AsociadoRecord>;
   interempresas?: CachedSheetDataset<IntercoRecord>;
   imss?: CachedSheetDataset<SocRecord>;
+  cuentasMayor?: CuentasMayorCachedDataset;
+  credito?: SinglePayloadCachedDataset<CarteraCreditoSheetData>;
+  proveedores?: SinglePayloadCachedDataset<ProveedoresSheetData>;
+  ligado?: SinglePayloadCachedDataset<LigadoSheetData>;
+  mercaderias?: SinglePayloadCachedDataset<MercaderiasSheetData>;
 } = {};
 
 function openCacheDb(): Promise<IDBDatabase> {
@@ -211,6 +247,180 @@ export async function loadCachedImss(): Promise<CachedSheetDataset<SocRecord> | 
     return memoryCache.imss || null;
   }
 }
+
+export async function saveCachedCuentasMayor(
+  records: RawCuentasMayorRecord[],
+  sheetName: string,
+  extra?: {
+    activeMapping?: ColumnMappingConfig;
+    sheetsData?: Record<string, SheetMetadata>;
+    sheetNames?: string[];
+  }
+): Promise<CuentasMayorCachedDataset> {
+  const syncedAt = new Date().toISOString();
+  const fullEntry: CuentasMayorCachedDataset = {
+    key: 'cuentas-mayor',
+    records,
+    sheetName,
+    syncedAt,
+    activeMapping: extra?.activeMapping,
+    sheetsData: extra?.sheetsData,
+    sheetNames: extra?.sheetNames,
+  };
+  memoryCache.cuentasMayor = fullEntry;
+
+  // Store compact payload in IndexedDB (without duplicating rawJson inside sheetsData)
+  const dbEntry: CuentasMayorCachedDataset = {
+    key: 'cuentas-mayor',
+    records,
+    sheetName,
+    syncedAt,
+    activeMapping: extra?.activeMapping,
+    sheetNames: extra?.sheetNames,
+  };
+
+  try {
+    const db = await openCacheDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      store.put(dbEntry);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Fallback cleanly to in-memory cache
+  }
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(LINKED_SHEETS_UPDATED_EVENT, { detail: { key: 'cuentas-mayor' } })
+    );
+  }
+  return fullEntry;
+}
+
+export async function loadCachedCuentasMayor(): Promise<CuentasMayorCachedDataset | null> {
+  if (memoryCache.cuentasMayor && memoryCache.cuentasMayor.records.length > 0) {
+    return memoryCache.cuentasMayor;
+  }
+  try {
+    const db = await openCacheDb();
+    const res = await new Promise<CuentasMayorCachedDataset | null>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.get('cuentas-mayor');
+      req.onsuccess = () =>
+        resolve((req.result as CuentasMayorCachedDataset | undefined) || null);
+      req.onerror = () => reject(req.error);
+    });
+    if (res && res.records?.length > 0) {
+      memoryCache.cuentasMayor = res;
+      return res;
+    }
+    return null;
+  } catch {
+    return memoryCache.cuentasMayor || null;
+  }
+}
+
+async function saveSinglePayloadCache<T>(
+  key: 'credito' | 'proveedores' | 'ligado' | 'mercaderias',
+  data: T,
+  sheetName: string
+): Promise<SinglePayloadCachedDataset<T>> {
+  const entry: SinglePayloadCachedDataset<T> = {
+    key,
+    data,
+    sheetName,
+    syncedAt: new Date().toISOString(),
+  };
+  (memoryCache as Record<string, unknown>)[key] = entry;
+
+  try {
+    const db = await openCacheDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      store.put(entry);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Fallback cleanly to in-memory cache
+  }
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(LINKED_SHEETS_UPDATED_EVENT, { detail: { key } })
+    );
+  }
+  return entry;
+}
+
+async function loadSinglePayloadCache<T>(
+  key: 'credito' | 'proveedores' | 'ligado' | 'mercaderias'
+): Promise<SinglePayloadCachedDataset<T> | null> {
+  const mem = (memoryCache as Record<string, SinglePayloadCachedDataset<T> | undefined>)[key];
+  if (mem && mem.data) {
+    return mem;
+  }
+  try {
+    const db = await openCacheDb();
+    const res = await new Promise<SinglePayloadCachedDataset<T> | null>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.get(key);
+      req.onsuccess = () =>
+        resolve((req.result as SinglePayloadCachedDataset<T> | undefined) || null);
+      req.onerror = () => reject(req.error);
+    });
+    if (res && res.data) {
+      (memoryCache as Record<string, unknown>)[key] = res;
+      return res;
+    }
+    return null;
+  } catch {
+    return mem || null;
+  }
+}
+
+export async function saveCachedOperativosBundle(bundle: OperativosSheetsBundle): Promise<void> {
+  const tasks: Promise<unknown>[] = [];
+  if (bundle.credito) {
+    tasks.push(saveSinglePayloadCache('credito', bundle.credito, bundle.credito.sheetTitle));
+  }
+  if (bundle.proveedores) {
+    tasks.push(saveSinglePayloadCache('proveedores', bundle.proveedores, bundle.proveedores.sheetTitle));
+  }
+  if (bundle.ligado) {
+    tasks.push(saveSinglePayloadCache('ligado', bundle.ligado, bundle.ligado.sheetTitle));
+  }
+  if (bundle.mercaderias) {
+    tasks.push(saveSinglePayloadCache('mercaderias', bundle.mercaderias, bundle.mercaderias.sheetTitle));
+  }
+  await Promise.all(tasks);
+}
+
+export const saveCachedCredito = (data: CarteraCreditoSheetData) =>
+  saveSinglePayloadCache('credito', data, data.sheetTitle);
+export const loadCachedCredito = () =>
+  loadSinglePayloadCache<CarteraCreditoSheetData>('credito');
+
+export const saveCachedProveedores = (data: ProveedoresSheetData) =>
+  saveSinglePayloadCache('proveedores', data, data.sheetTitle);
+export const loadCachedProveedores = () =>
+  loadSinglePayloadCache<ProveedoresSheetData>('proveedores');
+
+export const saveCachedLigado = (data: LigadoSheetData) =>
+  saveSinglePayloadCache('ligado', data, data.sheetTitle);
+export const loadCachedLigado = () =>
+  loadSinglePayloadCache<LigadoSheetData>('ligado');
+
+export const saveCachedMercaderias = (data: MercaderiasSheetData) =>
+  saveSinglePayloadCache('mercaderias', data, data.sheetTitle);
+export const loadCachedMercaderias = () =>
+  loadSinglePayloadCache<MercaderiasSheetData>('mercaderias');
 
 export function subscribeLinkedSheetsCache(
   key: LinkedSheetCacheKey,

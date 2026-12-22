@@ -24,6 +24,8 @@ import {
   Link2,
   Receipt,
   FileSpreadsheet,
+  LogIn,
+  RefreshCw,
 } from 'lucide-react';
 import { LIGADO_SOCIEDADES_DATA, LigadoSociedadRow } from '../data/ligadoContElectData';
 import { RegistroControl } from '../types';
@@ -34,18 +36,21 @@ import { ConcIngMercaderiasReport } from './ConcIngMercaderiasReport';
 import { ReportIndex, RUBROS_KPI, RubroItem } from './ReportIndex';
 import { IvaReport } from './IvaReport';
 import { IsrReport } from './IsrReport';
-import { RubroEnProcesoView } from './RubroEnProcesoView';
 import { AclaracionesView } from './AclaracionesView';
 import { CurrencyUnitToggle } from './CurrencyUnitToggle';
 import { getKpiSemaforo } from '../utils/kpiFormatters';
 import { PdfExportButton } from './PdfExportButton';
 import { useKpiDatabase } from '../context/KpiDatabaseContext';
+import { useOperativosSheets } from '../hooks/useOperativosSheets';
 import type { IsrPeriodOverrideData, IvaPeriodOverrideData } from '../types/kpiDatabase';
 import InterempresasApp from '../interempresas-app/App';
 import AsociadosApp from '../asociados-app/App';
 import ImssApp from '../imss-app/App';
+import CuentasMayorApp from '../cuentas-mayor-app/App';
 
-export type DashboardTab = 'indice' | 'iva' | 'isr' | 'pagos-anticipados' | 'interempresas' | 'asociados' | 'cuentas-mayor' | 'imss' | 'aclaraciones';
+const PAGOS_ANTICIPADOS_EXTERNAL_URL = 'https://ais-pre-inegkwqupwyroibmrvcnql-19967028807.us-west1.run.app/';
+
+export type DashboardTab = 'indice' | 'iva' | 'isr' | 'interempresas' | 'asociados' | 'cuentas-mayor' | 'imss' | 'aclaraciones';
 
 interface Tablero1ViewProps {
   selectedArea: string;
@@ -61,6 +66,18 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
   onSelectArea,
 }) => {
   const { dbState } = useKpiDatabase();
+  const {
+    credito,
+    proveedores,
+    ligado,
+    mercaderias,
+    isSyncing: isSyncingOperativos,
+    needsAuth: needsOperativosAuth,
+    syncError: operativosSyncError,
+    refreshFromSheets: refreshOperativosFromSheets,
+    connectGoogleAndSync: connectOperativosGoogle,
+  } = useOperativosSheets(true);
+
   // Normalizador de texto para búsquedas y comparaciones sin acentos
   const normalize = (str: string) =>
     str.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
@@ -72,10 +89,30 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
     return normArea.includes(normSelected) || normSelected.includes(normArea);
   };
 
-  // Datos oficiales de la Matriz de Desempeño KPI de Ligado Contabilidad Electrónica (44 Sociedades)
+  // Datos de la Matriz de Desempeño KPI de Ligado Contabilidad Electrónica (dinámicos desde Google Sheets o respaldo local)
   const sociedadRows: LigadoSociedadRow[] = useMemo(() => {
+    if (ligado?.rows?.length) {
+      return ligado.rows;
+    }
     return LIGADO_SOCIEDADES_DATA;
-  }, []);
+  }, [ligado]);
+
+  const activeQuarters: string[] = useMemo(() => {
+    if (ligado?.quarters?.length) {
+      return ligado.quarters;
+    }
+    return ['Q1', 'Q2'];
+  }, [ligado]);
+
+  const getRowQuarterValue = (row: LigadoSociedadRow, q: string): number | null => {
+    if (row.quarters && q in row.quarters) {
+      const val = row.quarters[q];
+      return typeof val === 'number' && Number.isFinite(val) ? val : null;
+    }
+    if (q === 'Q1') return typeof row.q1 === 'number' && Number.isFinite(row.q1) ? row.q1 : null;
+    if (q === 'Q2') return typeof row.q2 === 'number' && Number.isFinite(row.q2) ? row.q2 : null;
+    return null;
+  };
 
   // Estados de filtros y búsqueda
   const [sociedadSearch, setSociedadSearch] = useState('');
@@ -169,8 +206,8 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Ordenamiento interactivo por columna
-  type SortField = 'sociedad' | 'areaResponsable' | 'contralorResponsable' | 'q1' | 'q2' | 'kpiGlobal';
+  // Ordenamiento interactivo por columna (incluye columnas Q dinámicas)
+  type SortField = 'sociedad' | 'areaResponsable' | 'contralorResponsable' | 'kpiGlobal' | `q:${string}`;
   type SortDirection = 'asc' | 'desc';
   const [sortField, setSortField] = useState<SortField>('sociedad');
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
@@ -252,10 +289,11 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
         res = a.areaResponsable.localeCompare(b.areaResponsable);
       } else if (sortField === 'contralorResponsable') {
         res = a.contralorResponsable.localeCompare(b.contralorResponsable);
-      } else if (sortField === 'q1') {
-        res = a.q1 - b.q1;
-      } else if (sortField === 'q2') {
-        res = a.q2 - b.q2;
+      } else if (sortField.startsWith('q:')) {
+        const qKey = sortField.slice(2);
+        const valA = getRowQuarterValue(a, qKey) ?? -1;
+        const valB = getRowQuarterValue(b, qKey) ?? -1;
+        res = valA - valB;
       } else if (sortField === 'kpiGlobal') {
         res = a.kpiGlobal - b.kpiGlobal;
       }
@@ -270,18 +308,28 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
     ? filteredSociedades
     : filteredSociedades.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
-  // Cálculo de promedio general del conjunto filtrado
+  // Cálculo de promedio general del conjunto filtrado (soporta Q dinámicos)
   const promedioGeneral = useMemo(() => {
     const dataset = filteredSociedades.length > 0 ? filteredSociedades : sociedadRows;
-    const q1Avg = Number((dataset.reduce((a, b) => a + b.q1, 0) / dataset.length).toFixed(2));
-    const q2Avg = Number((dataset.reduce((a, b) => a + b.q2, 0) / dataset.length).toFixed(2));
-    const kpiAvg = Number((dataset.reduce((a, b) => a + b.kpiGlobal, 0) / dataset.length).toFixed(2));
+    const quartersAvg: Record<string, number | null> = {};
+    for (const q of activeQuarters) {
+      const vals = dataset
+        .map((row) => getRowQuarterValue(row, q))
+        .filter((v): v is number => v !== null && Number.isFinite(v));
+      quartersAvg[q] =
+        vals.length > 0
+          ? Number((vals.reduce((acc, v) => acc + v, 0) / vals.length).toFixed(2))
+          : null;
+    }
+    const kpiAvg =
+      dataset.length > 0
+        ? Number((dataset.reduce((a, b) => a + b.kpiGlobal, 0) / dataset.length).toFixed(2))
+        : 0;
     return {
-      q1: q1Avg,
-      q2: q2Avg,
+      quarters: quartersAvg,
       kpiGlobal: kpiAvg,
     };
-  }, [filteredSociedades, sociedadRows]);
+  }, [filteredSociedades, sociedadRows, activeQuarters]);
 
   // Formato para mostrar calificaciones con 1 decimal (ej. 3.0, 2.9, 1.0) idéntico a Excel
   const formatScore = (val: number): string => {
@@ -341,6 +389,18 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
     const liveIsrKpi = isrAcum?.kpi ?? isrAcum?.contralorTotal?.kpi ?? isrAcum?.sociedadTotal?.kpi ?? isrAcum?.meta?.kpiSummary;
 
     return indexRubros.map((r) => {
+      if (r.id === 'rubro-cartera-credito' && credito) {
+        return {
+          ...r,
+          kpi: Number.isFinite(credito.kpiGlobal) ? credito.kpiGlobal : r.kpi,
+        };
+      }
+      if (r.id === 'rubro-proveedores' && proveedores) {
+        return {
+          ...r,
+          kpi: Number.isFinite(proveedores.kpiGlobal) ? proveedores.kpiGlobal : r.kpi,
+        };
+      }
       if (r.id === 'rubro-iva') {
         return {
           ...r,
@@ -353,9 +413,21 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
           kpi: typeof liveIsrKpi === 'number' && Number.isFinite(liveIsrKpi) ? liveIsrKpi : 0,
         };
       }
+      if (r.id === 'rubro-ligado-cont-elect' && ligado) {
+        return {
+          ...r,
+          kpi: Number.isFinite(ligado.kpiGlobal) ? ligado.kpiGlobal : r.kpi,
+        };
+      }
+      if (r.id === 'rubro-conc-ing-mercaderias' && mercaderias) {
+        return {
+          ...r,
+          kpi: Number.isFinite(mercaderias.metadata?.kpiGlobal) ? mercaderias.metadata.kpiGlobal : r.kpi,
+        };
+      }
       return r;
     });
-  }, [indexRubros, dbState.kpis]);
+  }, [indexRubros, dbState.kpis, credito, proveedores, ligado, mercaderias]);
 
   const getRubroNumber = (id: string, fallback: number): number => {
     const found = liveIndexRubros.find((r) => r.id === id);
@@ -484,20 +556,18 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
               <span>6. IMSS, SAR E INFONAVIT</span>
             </button>
 
-            {/* 7. Pagos Anticipados */}
-            <button
-              type="button"
-              onClick={() => setActiveDashboardTab('pagos-anticipados')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black transition-all cursor-pointer shadow-xs relative ${
-                activeDashboardTab === 'pagos-anticipados'
-                  ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
-              }`}
-              title="Pestaña: 7. Pagos Anticipados"
+            {/* 7. Pagos Anticipados (abre en otra ventana) */}
+            <a
+              href={PAGOS_ANTICIPADOS_EXTERNAL_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black transition-all cursor-pointer shadow-xs relative bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200"
+              title="Abrir 7. Pagos Anticipados en otra ventana"
             >
-              <CalendarClock className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeDashboardTab === 'pagos-anticipados' ? 'text-amber-300' : 'text-amber-600'}`} />
+              <CalendarClock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-600" />
               <span>7. Pagos Anticipados</span>
-            </button>
+              <ExternalLink className="w-3 h-3 text-slate-400" />
+            </a>
 
             {/* 8. Interempresas */}
             <button
@@ -532,7 +602,10 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
             {/* 10. Cuentas de Mayor */}
             <button
               type="button"
-              onClick={() => setActiveDashboardTab('cuentas-mayor')}
+              onClick={() => {
+                setActiveDashboardTab('cuentas-mayor');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black transition-all cursor-pointer shadow-xs relative ${
                 activeDashboardTab === 'cuentas-mayor'
                   ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
@@ -643,19 +716,6 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
         </section>
       )}
 
-      {activeDashboardTab === 'pagos-anticipados' && (
-        <section className="animate-in fade-in duration-200">
-          <RubroEnProcesoView
-            numero={7}
-            titulo="KPI PAGOS ANTICIPADOS"
-            subtitulo="Control y amortización de pólizas de seguro, rentas y licencias"
-            areaResponsable="Finanzas y Tesorería"
-            contralorResponsable="Sergio Alfredo Meza Meza"
-            onVolver={() => setActiveDashboardTab('indice')}
-          />
-        </section>
-      )}
-
       {activeDashboardTab === 'interempresas' && (
         <section className="animate-in fade-in duration-200 space-y-3">
           <div className="flex items-center justify-between">
@@ -689,15 +749,18 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
       )}
 
       {activeDashboardTab === 'cuentas-mayor' && (
-        <section className="animate-in fade-in duration-200">
-          <RubroEnProcesoView
-            numero={10}
-            titulo="KPI CUENTAS DE MAYOR"
-            subtitulo="Monitoreo de partidas abiertas y cuentas de balance"
-            areaResponsable="Contabilidad General"
-            contralorResponsable="Armando Hernández Peña"
-            onVolver={() => setActiveDashboardTab('indice')}
-          />
+        <section className="animate-in fade-in duration-200 space-y-3">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setActiveDashboardTab('indice')}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black bg-white hover:bg-pink-50 text-[#8A185B] border border-pink-200 shadow-2xs transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Volver al Índice General</span>
+            </button>
+          </div>
+          <CuentasMayorApp />
         </section>
       )}
 
@@ -786,6 +849,29 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-3 self-start sm:self-auto flex-wrap">
+            {needsOperativosAuth ? (
+              <button
+                type="button"
+                onClick={connectOperativosGoogle}
+                disabled={isSyncingOperativos}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-amber-400 hover:bg-amber-300 text-slate-900 border border-amber-200 transition-all shadow-2xs cursor-pointer disabled:opacity-60"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                {isSyncingOperativos ? 'Conectando...' : 'Conectar Google Sheets'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void refreshOperativosFromSheets()}
+                disabled={isSyncingOperativos}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-white/15 hover:bg-white/25 text-white border border-white/30 transition-all shadow-2xs cursor-pointer disabled:opacity-60"
+                title="Actualizar Ligado desde Google Sheets (hoja LIGADO)"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOperativos ? 'animate-spin' : ''}`} />
+                {isSyncingOperativos ? 'Sincronizando...' : 'Actualizar Sheets'}
+              </button>
+            )}
+
             {/* Botón Ver detalle y añadir liga (Ligado Contabilidad) */}
             <div className="inline-flex items-center gap-1.5 p-0.5">
               <button
@@ -822,8 +908,8 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
             <PdfExportButton
               elementId="rubro-ligado-cont-elect"
               title="KPI LIGADO CONTABILIDAD ELECTRÓNICA"
-              kpiSubtitle="Matriz de Desempeño (44 Sociedades)"
-              periodo="Agosto - Septiembre 2024"
+              kpiSubtitle={`Matriz de Desempeño (${sociedadRows.length} Sociedades)`}
+              periodo={activeQuarters.join(' - ')}
               filename="Liverpool_KPI_Ligado_Contabilidad_Direccion"
             />
 
@@ -837,6 +923,12 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
             </button>
           </div>
         </div>
+
+        {operativosSyncError && !ligado && (
+          <div className="px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 font-semibold flex items-center justify-between gap-2">
+            <span>{operativosSyncError}</span>
+          </div>
+        )}
 
         {/* Matriz de desempeño KPI de Ligado Contabilidad Electrónica */}
         <div
@@ -1416,29 +1508,23 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
                     </div>
                   </th>
 
-                  {/* Columna 4: Q1 */}
-                  <th
-                    className="py-3.5 px-4 text-center cursor-pointer hover:bg-[#B0005B] transition-colors border-r border-white/20 w-24 sm:w-28"
-                    onClick={() => handleSort('q1')}
-                    title="Ordenar por Q1"
-                  >
-                    <div className="flex items-center justify-center gap-1">
-                      <span>Q1</span>
-                      {renderSortIcon('q1')}
-                    </div>
-                  </th>
-
-                  {/* Columna 5: Q2 */}
-                  <th
-                    className="py-3.5 px-4 text-center cursor-pointer hover:bg-[#B0005B] transition-colors border-r border-white/20 w-24 sm:w-28"
-                    onClick={() => handleSort('q2')}
-                    title="Ordenar por Q2"
-                  >
-                    <div className="flex items-center justify-center gap-1">
-                      <span>Q2</span>
-                      {renderSortIcon('q2')}
-                    </div>
-                  </th>
+                  {/* Columnas dinámicas de Quarters (Q1, Q2, Q3, Q4, ...) según Google Sheets */}
+                  {activeQuarters.map((q) => {
+                    const qField: SortField = `q:${q}`;
+                    return (
+                      <th
+                        key={q}
+                        className="py-3.5 px-4 text-center cursor-pointer hover:bg-[#B0005B] transition-colors border-r border-white/20 w-24 sm:w-28"
+                        onClick={() => handleSort(qField)}
+                        title={`Ordenar por ${q}`}
+                      >
+                        <div className="flex items-center justify-center gap-1">
+                          <span>{q}</span>
+                          {renderSortIcon(qField)}
+                        </div>
+                      </th>
+                    );
+                  })}
 
                   {/* Columna 6: KPI GLOBAL */}
                   <th
@@ -1531,27 +1617,27 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
                         })()}
                       </td>
 
-                      {/* Q1 */}
-                      <td className="py-2.5 px-3 text-center border-r border-pink-100/60">
-                        <span
-                          className={`inline-flex items-center justify-center min-w-[48px] px-2.5 py-1 rounded-md font-mono font-bold text-xs sm:text-sm tabular-nums ${
-                            getKpiSemaforo(row.q1).bg
-                          } ${getKpiSemaforo(row.q1).text}`}
-                        >
-                          {getKpiSemaforo(row.q1).formatted}
-                        </span>
-                      </td>
-
-                      {/* Q2 */}
-                      <td className="py-2.5 px-3 text-center border-r border-pink-100/60">
-                        <span
-                          className={`inline-flex items-center justify-center min-w-[48px] px-2.5 py-1 rounded-md font-mono font-bold text-xs sm:text-sm tabular-nums ${
-                            getKpiSemaforo(row.q2).bg
-                          } ${getKpiSemaforo(row.q2).text}`}
-                        >
-                          {getKpiSemaforo(row.q2).formatted}
-                        </span>
-                      </td>
+                      {/* Celdas dinámicas de Quarters */}
+                      {activeQuarters.map((q) => {
+                        const val = getRowQuarterValue(row, q);
+                        return (
+                          <td key={q} className="py-2.5 px-3 text-center border-r border-pink-100/60">
+                            {val === null ? (
+                              <span className="inline-flex items-center justify-center min-w-[48px] px-2.5 py-1 rounded-md font-mono font-bold text-xs sm:text-sm text-slate-300">
+                                -
+                              </span>
+                            ) : (
+                              <span
+                                className={`inline-flex items-center justify-center min-w-[48px] px-2.5 py-1 rounded-md font-mono font-bold text-xs sm:text-sm tabular-nums ${
+                                  getKpiSemaforo(val).bg
+                                } ${getKpiSemaforo(val).text}`}
+                              >
+                                {getKpiSemaforo(val).formatted}
+                              </span>
+                            )}
+                          </td>
+                        );
+                      })}
 
                       {/* KPI GLOBAL */}
                       <td className="py-2.5 px-3 text-center bg-pink-50/50">
@@ -1569,7 +1655,7 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
 
                 {paginatedSociedades.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="py-10 text-center text-slate-500">
+                    <td colSpan={4 + activeQuarters.length} className="py-10 text-center text-slate-500">
                       <p className="font-bold text-base text-slate-700">
                         No se encontraron sociedades con los filtros activos.
                       </p>
@@ -1607,24 +1693,26 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
                         : `${selectedContralores.length} Contralores`
                       : `${availableContralorList.length} Contralores`}
                   </td>
-                  <td className="py-3 px-3 text-center border-r border-t-2 border-[#73003A] bg-[#96004D]">
-                    <span
-                      className={`inline-flex items-center justify-center min-w-[48px] px-2.5 py-1 rounded-md font-mono font-bold text-xs sm:text-sm tabular-nums ${
-                        getKpiSemaforo(promedioGeneral.q1).bg
-                      } ${getKpiSemaforo(promedioGeneral.q1).text}`}
-                    >
-                      {getKpiSemaforo(promedioGeneral.q1).formatted}
-                    </span>
-                  </td>
-                  <td className="py-3 px-3 text-center border-r border-t-2 border-[#73003A] bg-[#96004D]">
-                    <span
-                      className={`inline-flex items-center justify-center min-w-[48px] px-2.5 py-1 rounded-md font-mono font-bold text-xs sm:text-sm tabular-nums ${
-                        getKpiSemaforo(promedioGeneral.q2).bg
-                      } ${getKpiSemaforo(promedioGeneral.q2).text}`}
-                    >
-                      {getKpiSemaforo(promedioGeneral.q2).formatted}
-                    </span>
-                  </td>
+                  {activeQuarters.map((q) => {
+                    const qAvg = promedioGeneral.quarters[q];
+                    return (
+                      <td key={q} className="py-3 px-3 text-center border-r border-t-2 border-[#73003A] bg-[#96004D]">
+                        {qAvg === null || qAvg === undefined ? (
+                          <span className="inline-flex items-center justify-center min-w-[48px] px-2.5 py-1 rounded-md font-mono font-bold text-xs sm:text-sm text-pink-200/70">
+                            -
+                          </span>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center justify-center min-w-[48px] px-2.5 py-1 rounded-md font-mono font-bold text-xs sm:text-sm tabular-nums ${
+                              getKpiSemaforo(qAvg).bg
+                            } ${getKpiSemaforo(qAvg).text}`}
+                          >
+                            {getKpiSemaforo(qAvg).formatted}
+                          </span>
+                        )}
+                      </td>
+                    );
+                  })}
                   <td className="py-3 px-3 text-center bg-[#73003A] border-l border-t-2 border-[#73003A]">
                     <span
                       className={`inline-flex items-center justify-center min-w-[54px] px-3 py-1 rounded-md font-mono font-black text-sm tabular-nums ${

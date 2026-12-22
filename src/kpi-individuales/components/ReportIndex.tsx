@@ -118,6 +118,8 @@ export function renumberRubrosChronologically(items: Omit<RubroItem, 'numero'>[]
   }));
 }
 
+const PAGOS_ANTICIPADOS_EXTERNAL_URL = 'https://ais-pre-inegkwqupwyroibmrvcnql-19967028807.us-west1.run.app/';
+
 // Definición base compactada: los 4 rubros (Pagos Anticipados, Interempresas, Asociados y Cuentas de Mayor)
 // se mantienen de forma compacta como las 4 pestañas dentro del Rubro 6 (OTROS KPI'S)
 const BASE_RUBROS_DEFINITION: Omit<RubroItem, 'numero'>[] = [
@@ -169,6 +171,7 @@ const BASE_RUBROS_DEFINITION: Omit<RubroItem, 'numero'>[] = [
     descripcion: 'Control y amortización de pólizas de seguros, rentas de tiendas y licencias SAP',
     kpi: 3.0,
     icon: CalendarClock,
+    externalUrl: PAGOS_ANTICIPADOS_EXTERNAL_URL,
   },
   {
     id: 'rubro-intercompanias',
@@ -237,7 +240,7 @@ interface ReportIndexProps {
   activeRubroId?: string;
   rubros?: RubroItem[];
   onChangeRubros?: (updatedRubros: RubroItem[]) => void;
-  onSelectSpecialTab?: (tab: 'pagos-anticipados' | 'interempresas' | 'asociados' | 'cuentas-mayor' | 'imss' | 'aclaraciones') => void;
+  onSelectSpecialTab?: (tab: 'interempresas' | 'asociados' | 'cuentas-mayor' | 'imss' | 'aclaraciones') => void;
 }
 
 export const ReportIndex: React.FC<ReportIndexProps> = ({
@@ -369,9 +372,10 @@ export const ReportIndex: React.FC<ReportIndexProps> = ({
     const initial: Record<string, string> = {};
     for (const [id, config] of Object.entries(EXTERNAL_DASHBOARDS_CONFIG)) {
       try {
-        initial[id] = localStorage.getItem(config.storageKey) || '';
+        const stored = localStorage.getItem(config.storageKey) || '';
+        initial[id] = stored || (id === 'rubro-pagos-anticipados' ? PAGOS_ANTICIPADOS_EXTERNAL_URL : '');
       } catch {
-        initial[id] = '';
+        initial[id] = id === 'rubro-pagos-anticipados' ? PAGOS_ANTICIPADOS_EXTERNAL_URL : '';
       }
     }
     return initial;
@@ -440,14 +444,6 @@ export const ReportIndex: React.FC<ReportIndexProps> = ({
   const handleOpenExternal = (item: RubroItem, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
 
-    if (item.id === 'rubro-pagos-anticipados') {
-      if (onSelectSpecialTab) onSelectSpecialTab('pagos-anticipados');
-      else {
-        const tab = OTROS_KPIS_COMPACT_TABS.find((t) => t.id === 'rubro-pagos-anticipados');
-        if (tab) handleClickCompactTab(tab, item.numero);
-      }
-      return;
-    }
     if (item.id === 'rubro-intercompanias') {
       if (onSelectSpecialTab) onSelectSpecialTab('interempresas');
       else {
@@ -505,10 +501,6 @@ export const ReportIndex: React.FC<ReportIndexProps> = ({
     const url = externalUrls[tab.id];
 
     if (onSelectSpecialTab) {
-      if (tab.id === 'rubro-pagos-anticipados') {
-        onSelectSpecialTab('pagos-anticipados');
-        return;
-      }
       if (tab.id === 'rubro-intercompanias') {
         onSelectSpecialTab('interempresas');
         return;
@@ -623,14 +615,6 @@ export const ReportIndex: React.FC<ReportIndexProps> = ({
 
   const handleClickRubro = (item: RubroItem) => {
     // Si es una de las 4 pestañas especiales, abrirla directamente
-    if (item.id === 'rubro-pagos-anticipados') {
-      if (onSelectSpecialTab) onSelectSpecialTab('pagos-anticipados');
-      else {
-        const tab = OTROS_KPIS_COMPACT_TABS.find((t) => t.id === 'rubro-pagos-anticipados');
-        if (tab) handleClickCompactTab(tab, item.numero);
-      }
-      return;
-    }
     if (item.id === 'rubro-intercompanias') {
       if (onSelectSpecialTab) onSelectSpecialTab('interempresas');
       else {
@@ -874,6 +858,73 @@ export const ReportIndex: React.FC<ReportIndexProps> = ({
 
     // Rótulo para rubros configurados con dashboard externo
     if (isExternal) {
+      if (currentUrl) {
+        return (
+          <div
+            key={item.id}
+            id={`btn-indice-rubro-${item.numero}`}
+            className={`group text-left p-4 sm:p-4.5 rounded-xl border-y border-r border-l-4 border-l-[#E86C1D] transition-all duration-200 flex items-center justify-between gap-3 sm:gap-4 shadow-sm relative overflow-hidden bg-[#8A185B] hover:bg-[#7D1A56] text-white border-y-[#7D1A56]/70 border-r-[#7D1A56]/70 hover:shadow-md ${
+              isActive ? 'ring-4 ring-[#E86C1D] shadow-lg bg-[#7D1A56]' : ''
+            }`}
+          >
+            <a
+              href={currentUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-3.5 min-w-0 flex-1 cursor-pointer"
+              title={`Abrir dashboard externo de ${item.nombre} en otra ventana`}
+            >
+              <div className="w-12 h-12 rounded-xl flex items-center justify-center font-black text-[19px] sm:text-[21px] shrink-0 shadow-xs bg-white text-[#8A185B] border border-white/40 group-hover:bg-amber-50 group-hover:text-[#8A185B] transition-colors">
+                {item.numero}
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <span className="block font-black text-[19px] sm:text-[21px] md:text-[22px] tracking-wide uppercase leading-snug text-white">
+                  {item.nombre}
+                </span>
+              </div>
+            </a>
+
+            <div
+              className="flex items-center gap-1.5 shrink-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex flex-col items-center justify-center gap-1">
+                <a
+                  href={currentUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  id={`btn-flecha-${item.id}`}
+                  className="w-8 h-8 rounded-full flex items-center justify-center transition-transform group-hover:translate-x-1 bg-white/20 hover:bg-white text-white hover:text-[#8A185B] cursor-pointer shadow-2xs"
+                  title={`Ir al Dashboard de ${item.nombre}`}
+                >
+                  <ExternalLink className="w-4 h-4" />
+                </a>
+
+                <button
+                  type="button"
+                  onClick={(e) => handleOpenModal(item, e)}
+                  id={`btn-engrane-${item.id}`}
+                  className="w-6 h-6 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/20 active:scale-90 transition-all cursor-pointer"
+                  title={`Modificar liga del Dashboard de ${item.nombre}`}
+                >
+                  <Settings className="w-3.5 h-3.5 hover:rotate-90 transition-transform duration-300" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={(e) => handleRemoveRubroFromIndex(item.id, e)}
+                className="w-7 h-7 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-rose-600/80 transition-colors cursor-pointer"
+                title={`Quitar "${item.nombre}" del índice (los números se actualizarán automáticamente)`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        );
+      }
+
       return (
         <div
           key={item.id}
@@ -890,11 +941,7 @@ export const ReportIndex: React.FC<ReportIndexProps> = ({
           className={`group text-left p-4 sm:p-4.5 rounded-xl border-y border-r border-l-4 border-l-[#E86C1D] transition-all duration-200 cursor-pointer flex items-center justify-between gap-3 sm:gap-4 shadow-sm relative overflow-hidden bg-[#8A185B] hover:bg-[#7D1A56] text-white border-y-[#7D1A56]/70 border-r-[#7D1A56]/70 hover:shadow-md ${
             isActive ? 'ring-4 ring-[#E86C1D] shadow-lg bg-[#7D1A56]' : ''
           }`}
-          title={
-            currentUrl
-              ? `Abrir dashboard externo de ${item.nombre}`
-              : `Configurar enlace para ${item.nombre}`
-          }
+          title={`Configurar enlace para ${item.nombre}`}
         >
           <div className="flex items-center gap-3.5 min-w-0 flex-1">
             <div className="w-12 h-12 rounded-xl flex items-center justify-center font-black text-[19px] sm:text-[21px] shrink-0 shadow-xs bg-white text-[#8A185B] border border-white/40 group-hover:bg-amber-50 group-hover:text-[#8A185B] transition-colors">
@@ -918,11 +965,7 @@ export const ReportIndex: React.FC<ReportIndexProps> = ({
                 onClick={(e) => handleOpenExternal(item, e)}
                 id={`btn-flecha-${item.id}`}
                 className="w-8 h-8 rounded-full flex items-center justify-center transition-transform group-hover:translate-x-1 bg-white/20 hover:bg-white text-white hover:text-[#8A185B] cursor-pointer shadow-2xs"
-                title={
-                  currentUrl
-                    ? `Ir al Dashboard de ${item.nombre}`
-                    : `Configurar liga del dashboard de ${item.nombre}`
-                }
+                title={`Configurar liga del dashboard de ${item.nombre}`}
               >
                 <ExternalLink className="w-4 h-4" />
               </button>

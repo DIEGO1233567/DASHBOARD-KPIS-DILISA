@@ -65,7 +65,7 @@ export const CARATULA_KPIS: KpiDropdownItem[] = [
     id: 7,
     label: 'PAGOS ANTICIPADOS',
     dataKey: 'Pagos Anticipados',
-    defaultUrl: 'https://aistudio.google.com/',
+    defaultUrl: 'https://ais-pre-inegkwqupwyroibmrvcnql-19967028807.us-west1.run.app/',
     description: 'Dashboard de Pagos Anticipados y Amortizaciones',
   },
   {

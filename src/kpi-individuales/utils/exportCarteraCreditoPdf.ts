@@ -17,6 +17,16 @@ export interface ExportCarteraCreditoPdfOptions {
   unit?: CurrencyUnit;
   responsable?: string;
   area?: string;
+  sociedad?: string;
+  rows?: MatrizCreditoRow9Meses[];
+  kpisByMonth?: Record<string, number>;
+  availableMonths?: MesKey[];
+  umbralInfo?: {
+    promedioAcumulado?: number;
+    umbralPct?: number;
+    umbralDefinido?: number;
+    partidasConciliacionByMonth?: Record<string, number>;
+  };
   filename?: string;
 }
 
@@ -35,10 +45,15 @@ export interface ExportCarteraCreditoPdfOptions {
 export function exportCarteraCreditoPdf(options: ExportCarteraCreditoPdfOptions = {}): void {
   const {
     period = 'septiembre',
-    year = 'Todos los Años',
+    year = '2026',
     unit = 'exactos',
     responsable = 'MIGUEL PUEBLA',
     area = 'NEGOCIOS FINANCIEROS',
+    sociedad = '110- DISTRIBUIDORA LIVERPOOL, SA DE CV',
+    rows = CARTERA_CREDITO_ROWS_9_MESES,
+    kpisByMonth = CARTERA_CREDITO_KPIS_POR_MES,
+    availableMonths = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre'],
+    umbralInfo,
     filename = 'Liverpool_KPI_Cartera_Credito_Direccion',
   } = options;
 
@@ -55,11 +70,12 @@ export function exportCarteraCreditoPdf(options: ExportCarteraCreditoPdfOptions 
   const marginX = 14;
   const contentWidth = pageWidth - marginX * 2; // 269mm
 
-  const activeMonthKey: MesKey = (period !== 'todos' && period in CARTERA_CREDITO_KPIS_POR_MES)
+  const fallbackMonth: MesKey = availableMonths[availableMonths.length - 1] || 'septiembre';
+  const activeMonthKey: MesKey = (period !== 'todos' && period in kpisByMonth)
     ? (period as MesKey)
-    : 'septiembre';
+    : fallbackMonth;
 
-  const activeKpi = CARTERA_CREDITO_KPIS_POR_MES[activeMonthKey] ?? 2.0;
+  const activeKpi = kpisByMonth[activeMonthKey] ?? 2.0;
 
   const monthLabels: Record<string, string> = {
     enero: 'ENERO',
@@ -71,12 +87,18 @@ export function exportCarteraCreditoPdf(options: ExportCarteraCreditoPdfOptions 
     julio: 'JULIO',
     agosto: 'AGOSTO',
     septiembre: 'SEPTIEMBRE',
+    octubre: 'OCTUBRE',
+    noviembre: 'NOVIEMBRE',
+    diciembre: 'DICIEMBRE',
     todos: 'TODOS LOS PERIODOS (ACUMULADO)',
   };
 
+  const yearDisplay = year === 'Todos los Años' ? '2026' : year;
+  const firstMonthLabel = monthLabels[availableMonths[0] || 'enero'] || 'ENERO';
+  const lastMonthLabel = monthLabels[fallbackMonth] || 'SEPTIEMBRE';
   const periodDisplayName = period === 'todos' 
-    ? 'Acumulado Enero - Septiembre 2024' 
-    : `${monthLabels[period] || 'SEPTIEMBRE'} 2024`;
+    ? `Acumulado ${firstMonthLabel} - ${lastMonthLabel} ${yearDisplay}` 
+    : `${monthLabels[period] || lastMonthLabel} ${yearDisplay}`;
 
   const unitLabel = unit === 'miles' ? 'Miles de pesos (K MXN)' : 'Pesos exactos ($ MXN)';
 
@@ -175,7 +197,7 @@ export function exportCarteraCreditoPdf(options: ExportCarteraCreditoPdfOptions 
     pdf.setTextColor(100, 116, 139);
     pdf.text('SOCIEDAD:', marginX + 115, startY + 5.2);
     pdf.setTextColor(15, 23, 42);
-    pdf.text('110- DISTRIBUIDORA LIVERPOOL, SA DE CV', marginX + 132, startY + 5.2);
+    pdf.text(sociedad, marginX + 132, startY + 5.2);
 
     pdf.setTextColor(100, 116, 139);
     pdf.text('KPI GLOBAL:', marginX + 210, startY + 5.2);
@@ -192,10 +214,13 @@ export function exportCarteraCreditoPdf(options: ExportCarteraCreditoPdfOptions 
       startY + 10.2
     );
 
+    const umbralPctVal = umbralInfo?.umbralPct ?? 5.0;
+    const umbralDefVal = umbralInfo?.umbralDefinido ?? -16463628;
+    const umbralFmt = formatCurrencyValue(umbralDefVal, unit, { decimals: 0 }).formatted;
     pdf.setTextColor(100, 116, 139);
     pdf.text('UMBRAL TOLERANCIA:', marginX + 185, startY + 10.2);
     pdf.setTextColor(180, 83, 9);
-    pdf.text('5.0% (-$16,463,628)', marginX + 220, startY + 10.2);
+    pdf.text(`${umbralPctVal.toFixed(1)}% (${umbralFmt})`, marginX + 220, startY + 10.2);
   };
 
   // ---------------------------------------------------------------------------
@@ -315,9 +340,9 @@ export function exportCarteraCreditoPdf(options: ExportCarteraCreditoPdfOptions 
   pdf.text('TOTAL CUENTAS', colChannel.totalRightX, tableStartY + headerL1H + headerL2H + 3.2, { align: 'right' });
 
   let currentY = tableStartY + totalHeaderH + 0.8;
-  const rowHeight = 7.5;
+  const rowHeight = Math.min(7.5, Math.max(5.5, 115 / Math.max(rows.length, 1)));
 
-  CARTERA_CREDITO_ROWS_9_MESES.forEach((row, idx) => {
+  rows.forEach((row, idx) => {
     const isDetail = row.rowType === 'detail';
     const isHighlight = row.rowType === 'sistema_credito' || row.rowType === 'partidas_header' || row.rowType === 'total_sistema' || row.rowType === 'saldo_sap';
     const isDiferencia = row.rowType === 'diferencia';
@@ -396,8 +421,19 @@ export function exportCarteraCreditoPdf(options: ExportCarteraCreditoPdfOptions 
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(7);
   pdf.setTextColor(120, 53, 15);
+  const partidasHeader = rows.find((r) => r.rowType === 'partidas_header' || r.id === 'partidas-conciliacion');
+  const partidasActiveVal =
+    umbralInfo?.partidasConciliacionByMonth?.[activeMonthKey] ??
+    (typeof partidasHeader?.periods?.[activeMonthKey]?.total === 'number'
+      ? (partidasHeader.periods[activeMonthKey].total as number)
+      : -14168584);
+  const promAcumFmt = formatCurrencyValue(umbralInfo?.promedioAcumulado ?? 15679646, unit, { decimals: 0 }).formatted;
+  const umbralPctText = (umbralInfo?.umbralPct ?? 5.0).toFixed(1);
+  const umbralDefFmt = formatCurrencyValue(umbralInfo?.umbralDefinido ?? -16463628, unit, { decimals: 0 }).formatted;
+  const partidasFmt = formatCurrencyValue(partidasActiveVal, unit, { decimals: 0 }).formatted;
+
   pdf.text(
-    `Promedio acumulado a 2024: $15,679,646  •  Umbral 5%: 5.0%  •  Umbral Definido: -$16,463,628  •  Partidas en Conciliación: -$14,168,584`,
+    `Promedio acumulado: ${promAcumFmt}  •  Umbral ${umbralPctText}%: ${umbralPctText}%  •  Umbral Definido: ${umbralDefFmt}  •  Partidas en Conciliación: ${partidasFmt}`,
     marginX + 5,
     kpiBoxY + 10.5
   );
@@ -413,46 +449,52 @@ export function exportCarteraCreditoPdf(options: ExportCarteraCreditoPdfOptions 
   });
 
   // ===========================================================================
-  // PÁGINA 2: MATRIZ MULTI-MES CONSOLIDADA (Enero a Septiembre)
-  // Sin columna de definiciones textuales (distribución completa 269mm)
+  // PÁGINA 2: MATRIZ MULTI-MES CONSOLIDADA
   // ===========================================================================
   pdf.addPage();
-  drawPageHeader('Matriz Consolidada Multi-Mes • Enero a Septiembre');
+  drawPageHeader(`Matriz Consolidada Multi-Mes • ${firstMonthLabel} a ${lastMonthLabel}`);
   drawFichaTecnica(27.5);
 
   const title2Y = 44.5;
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(9);
   pdf.setTextColor(138, 24, 91);
-  pdf.text('HISTÓRICO Y EVOLUCIÓN MENSUAL DE TOTALES (ENERO A SEPTIEMBRE 2024)', marginX, title2Y);
+  pdf.text(`HISTÓRICO Y EVOLUCIÓN MENSUAL DE TOTALES (${firstMonthLabel} A ${lastMonthLabel} ${yearDisplay})`, marginX, title2Y);
 
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(7.5);
   pdf.setTextColor(100, 116, 139);
-  pdf.text(`•  Total de 9 meses evaluados  •  Unidad: ${unitLabel}`, marginX + 130, title2Y);
+  pdf.text(`•  Total de ${availableMonths.length} meses evaluados  •  Unidad: ${unitLabel}`, marginX + 135, title2Y);
 
-  // Columnas para 9 meses (Total 269mm exactos sin columna de comentarios):
-  // Concepto: 62mm
-  // 9 meses x 20mm = 180mm
-  // Total Acumulado: 27mm
-  // Suma: 62 + 180 + 27 = 269mm
-  const mesesKeys: { key: MesKey; label: string }[] = [
-    { key: 'enero', label: 'ENE' },
-    { key: 'febrero', label: 'FEB' },
-    { key: 'marzo', label: 'MAR' },
-    { key: 'abril', label: 'ABR' },
-    { key: 'mayo', label: 'MAY' },
-    { key: 'junio', label: 'JUN' },
-    { key: 'julio', label: 'JUL' },
-    { key: 'agosto', label: 'AGO' },
-    { key: 'septiembre', label: 'SEP' },
-  ];
+  const shortMonthLabels: Record<MesKey, string> = {
+    enero: 'ENE',
+    febrero: 'FEB',
+    marzo: 'MAR',
+    abril: 'ABR',
+    mayo: 'MAY',
+    junio: 'JUN',
+    julio: 'JUL',
+    agosto: 'AGO',
+    septiembre: 'SEP',
+    octubre: 'OCT',
+    noviembre: 'NOV',
+    diciembre: 'DIC',
+  };
+  const mesesKeys: { key: MesKey; label: string }[] = availableMonths.map((m) => ({
+    key: m,
+    label: shortMonthLabels[m] || m.slice(0, 3).toUpperCase(),
+  }));
+
+  const conceptoW = 58;
+  const totalColW = 27;
+  const mCount = Math.max(mesesKeys.length, 1);
+  const monthW = (contentWidth - conceptoW - totalColW) / mCount;
 
   const colMulti = {
     conceptoX: marginX + 3,
-    monthWidth: 20,
-    startMonthX: marginX + 62,
-    totalAcumRightX: marginX + 62 + 20 * 9 + 25, // marginX + 267
+    monthWidth: monthW,
+    startMonthX: marginX + conceptoW,
+    totalAcumRightX: marginX + contentWidth - 2,
   };
 
   const table2StartY = 47.5;
@@ -464,23 +506,23 @@ export function exportCarteraCreditoPdf(options: ExportCarteraCreditoPdfOptions 
   pdf.rect(marginX, table2StartY + header2H, contentWidth, 0.8, 'F');
 
   pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(7.5);
+  pdf.setFontSize(7.2);
   pdf.setTextColor(255, 255, 255);
   const th2Y = table2StartY + 5.8;
 
   pdf.text('CONCEPTO / RUBRO', colMulti.conceptoX, th2Y);
 
   mesesKeys.forEach((m, idx) => {
-    const mRightX = colMulti.startMonthX + idx * colMulti.monthWidth + colMulti.monthWidth - 2;
+    const mRightX = colMulti.startMonthX + idx * colMulti.monthWidth + colMulti.monthWidth - 1.5;
     pdf.text(m.label, mRightX, th2Y, { align: 'right' });
   });
 
   pdf.text('TOTAL ACUM.', colMulti.totalAcumRightX, th2Y, { align: 'right' });
 
   let current2Y = table2StartY + header2H + 0.8;
-  const row2Height = 7.5;
+  const row2Height = rowHeight;
 
-  CARTERA_CREDITO_ROWS_9_MESES.forEach((row, idx) => {
+  rows.forEach((row, idx) => {
     const isDetail = row.rowType === 'detail';
     const isHighlight = row.rowType === 'sistema_credito' || row.rowType === 'partidas_header' || row.rowType === 'total_sistema' || row.rowType === 'saldo_sap';
     const isDiferencia = row.rowType === 'diferencia';
@@ -498,7 +540,7 @@ export function exportCarteraCreditoPdf(options: ExportCarteraCreditoPdfOptions 
 
     // Columna Total Acumulado destacada
     pdf.setFillColor(254, 235, 243);
-    pdf.rect(colMulti.startMonthX + colMulti.monthWidth * 9, current2Y, 27, row2Height, 'F');
+    pdf.rect(colMulti.startMonthX + colMulti.monthWidth * mCount, current2Y, totalColW, row2Height, 'F');
 
     pdf.setDrawColor(241, 224, 232);
     pdf.setLineWidth(0.2);
@@ -515,11 +557,11 @@ export function exportCarteraCreditoPdf(options: ExportCarteraCreditoPdfOptions 
 
     // Concepto
     pdf.setFont('helvetica', isDetail ? 'normal' : 'bold');
-    pdf.setFontSize(isDetail ? 6.8 : 7.2);
+    pdf.setFontSize(isDetail ? 6.6 : 7);
     pdf.setTextColor(isHighlight ? 138 : 30, isHighlight ? 24 : 41, isHighlight ? 91 : 59);
 
     const conceptoText = isDetail ? `  • ${row.concepto}` : row.concepto;
-    const truncatedConcepto = pdf.splitTextToSize(conceptoText, 60)[0] || conceptoText;
+    const truncatedConcepto = pdf.splitTextToSize(conceptoText, conceptoW - 4)[0] || conceptoText;
     pdf.text(truncatedConcepto, colMulti.conceptoX, r2Y);
 
     // Totales de cada mes y cálculo de suma
@@ -535,8 +577,8 @@ export function exportCarteraCreditoPdf(options: ExportCarteraCreditoPdfOptions 
         minipagos: null,
         total: null,
       };
-      const mRightX = colMulti.startMonthX + mIdx * colMulti.monthWidth + colMulti.monthWidth - 2;
-      renderMoneyCell(pData.total, mRightX, r2Y, 6.8, !isDetail);
+      const mRightX = colMulti.startMonthX + mIdx * colMulti.monthWidth + colMulti.monthWidth - 1.5;
+      renderMoneyCell(pData.total, mRightX, r2Y, 6.4, !isDetail);
 
       if (typeof pData.total === 'number') {
         sumTotal += pData.total;
@@ -545,7 +587,7 @@ export function exportCarteraCreditoPdf(options: ExportCarteraCreditoPdfOptions 
     });
 
     // Total Acumulado en la última columna
-    renderMoneyCell(hasValues ? sumTotal : null, colMulti.totalAcumRightX, r2Y, 7, true);
+    renderMoneyCell(hasValues ? sumTotal : null, colMulti.totalAcumRightX, r2Y, 6.8, true);
 
     current2Y += row2Height;
   });

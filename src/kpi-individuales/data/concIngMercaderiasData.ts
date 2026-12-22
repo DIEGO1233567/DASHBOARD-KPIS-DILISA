@@ -1,6 +1,6 @@
 export interface VariacionSistemaRow {
   id: string;
-  periodo: 'Q1' | 'Q2' | 'Q3' | 'Q1+Q2' | 'TODOS';
+  periodo: string;
   variacion: string;
   ventaPdm: string;
   ventaEcc: string;
@@ -12,7 +12,7 @@ export interface VariacionSistemaRow {
 }
 
 export interface VariacionPeriodoBlock {
-  periodo: 'Q1' | 'Q2' | 'Q3' | 'todos';
+  periodo: string;
   nombre: string;
   rows: VariacionSistemaRow[];
   totales: {

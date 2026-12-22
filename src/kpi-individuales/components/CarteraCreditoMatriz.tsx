@@ -20,6 +20,7 @@ import { CurrencyUnitToggle } from './CurrencyUnitToggle';
 import { formatCurrencyValue } from '../utils/currencyFormatters';
 import { PdfExportButton } from './PdfExportButton';
 import { exportCarteraCreditoPdf } from '../utils/exportCarteraCreditoPdf';
+import type { CarteraCreditoSheetData } from '../utils/rubrosSheetsSync';
 
 export type CarteraPeriodMode = 
   | 'enero' 
@@ -70,6 +71,7 @@ interface CarteraCreditoMatrizProps {
   className?: string;
   activePeriod?: CarteraPeriodMode;
   onPeriodChange?: (period: CarteraPeriodMode) => void;
+  sheetData?: CarteraCreditoSheetData | null;
 }
 
 interface PeriodoColumnConfig {
@@ -77,16 +79,62 @@ interface PeriodoColumnConfig {
   label: string;
 }
 
+const ALL_MONTH_META: { key: MesKey; label: string; short: string }[] = [
+  { key: 'enero', label: 'Enero', short: 'Ene' },
+  { key: 'febrero', label: 'Febrero', short: 'Feb' },
+  { key: 'marzo', label: 'Marzo', short: 'Mar' },
+  { key: 'abril', label: 'Abril', short: 'Abr' },
+  { key: 'mayo', label: 'Mayo', short: 'May' },
+  { key: 'junio', label: 'Junio', short: 'Jun' },
+  { key: 'julio', label: 'Julio', short: 'Jul' },
+  { key: 'agosto', label: 'Agosto', short: 'Ago' },
+  { key: 'septiembre', label: 'Septiembre', short: 'Sep' },
+  { key: 'octubre', label: 'Octubre', short: 'Oct' },
+  { key: 'noviembre', label: 'Noviembre', short: 'Nov' },
+  { key: 'diciembre', label: 'Diciembre', short: 'Dic' },
+];
+
 export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({ 
   className = '',
   activePeriod,
   onPeriodChange,
+  sheetData,
 }) => {
   const { unit } = useCurrencyUnit();
 
-  // Modo de periodo actual (meses de enero a septiembre disponibles), controlado por prop o estado interno
-  const [internalPeriod, setInternalPeriod] = useState<CarteraPeriodMode>('septiembre');
-  const currentPeriod: CarteraPeriodMode = activePeriod || internalPeriod;
+  const activeRows = useMemo(
+    () => (sheetData?.rows?.length ? sheetData.rows : CARTERA_CREDITO_ROWS_9_MESES),
+    [sheetData]
+  );
+
+  const activeKpisByMonth = useMemo(
+    () => (sheetData?.kpisByMonth && Object.keys(sheetData.kpisByMonth).length > 0 ? sheetData.kpisByMonth : CARTERA_CREDITO_KPIS_POR_MES),
+    [sheetData]
+  );
+
+  const availableMonthsSet = useMemo(() => {
+    if (sheetData?.availableMonths?.length) {
+      return new Set<MesKey>(sheetData.availableMonths);
+    }
+    return new Set<MesKey>([
+      'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre',
+    ]);
+  }, [sheetData]);
+
+  const activeAvailableMonths = useMemo(
+    () => ALL_MONTH_META.filter((m) => availableMonthsSet.has(m.key)).map((m) => m.key),
+    [availableMonthsSet]
+  );
+
+  const defaultMonth: MesKey = activeAvailableMonths[activeAvailableMonths.length - 1] || 'septiembre';
+
+  // Modo de periodo actual, controlado por prop o estado interno
+  const [internalPeriod, setInternalPeriod] = useState<CarteraPeriodMode>(defaultMonth);
+  const rawPeriod: CarteraPeriodMode = activePeriod || internalPeriod;
+  const currentPeriod: CarteraPeriodMode =
+    rawPeriod === 'todos' || availableMonthsSet.has(rawPeriod as MesKey)
+      ? rawPeriod
+      : defaultMonth;
 
   // Estado del menú desplegable de periodo
   const [isPeriodoOpen, setIsPeriodoOpen] = useState<boolean>(false);
@@ -97,10 +145,13 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
   const [isYearOpen, setIsYearOpen] = useState<boolean>(false);
   const yearDropdownRef = useRef<HTMLDivElement>(null);
 
-  const aniosList = useMemo(() => [
-    { id: 'all', label: 'Todos los Años' },
-    { id: '2026', label: '2026' },
-  ], []);
+  const aniosList = useMemo(() => {
+    const yrs = sheetData?.availableYears?.length ? sheetData.availableYears : ['2026'];
+    return [
+      { id: 'all', label: 'Todos los Años' },
+      ...yrs.map((y) => ({ id: y, label: y })),
+    ];
+  }, [sheetData]);
 
   const anioDisplayLabel = useMemo(() => {
     if (!selectedYear || selectedYear === 'all') return 'Todos los Años';
@@ -137,23 +188,24 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
   };
 
   // Lista oficial de opciones del desplegable de periodos: de Enero a Diciembre + Todos los periodos (acumulado)
-  // De Enero a Septiembre cuentan con información completa de conciliación
-  // Octubre a Diciembre quedan inhabilitados por falta de datos
-  const periodosList: { id: CarteraPeriodMode; label: string; short: string; subtitle?: string; disabled: boolean }[] = useMemo(() => [
-    { id: 'todos', label: 'Todos los periodos (acumulado)', short: 'Todos', subtitle: 'Enero a Septiembre 2026', disabled: false },
-    { id: 'enero', label: 'Enero', short: 'Ene', subtitle: '', disabled: false },
-    { id: 'febrero', label: 'Febrero', short: 'Feb', subtitle: '', disabled: false },
-    { id: 'marzo', label: 'Marzo', short: 'Mar', subtitle: '', disabled: false },
-    { id: 'abril', label: 'Abril', short: 'Abr', subtitle: '', disabled: false },
-    { id: 'mayo', label: 'Mayo', short: 'May', subtitle: '', disabled: false },
-    { id: 'junio', label: 'Junio', short: 'Jun', subtitle: '', disabled: false },
-    { id: 'julio', label: 'Julio', short: 'Jul', subtitle: '', disabled: false },
-    { id: 'agosto', label: 'Agosto', short: 'Ago', subtitle: '', disabled: false },
-    { id: 'septiembre', label: 'Septiembre', short: 'Sep', subtitle: '', disabled: false },
-    { id: 'octubre', label: 'Octubre', short: 'Oct', subtitle: 'Sin información disponible', disabled: true },
-    { id: 'noviembre', label: 'Noviembre', short: 'Nov', subtitle: 'Sin información disponible', disabled: true },
-    { id: 'diciembre', label: 'Diciembre', short: 'Dic', subtitle: 'Sin información disponible', disabled: true },
-  ], []);
+  const periodosList: { id: CarteraPeriodMode; label: string; short: string; subtitle?: string; disabled: boolean }[] = useMemo(() => {
+    const firstM = ALL_MONTH_META.find((m) => m.key === activeAvailableMonths[0])?.label || 'Enero';
+    const lastM = ALL_MONTH_META.find((m) => m.key === activeAvailableMonths[activeAvailableMonths.length - 1])?.label || 'Septiembre';
+    const yr = sheetData?.availableYears?.[0] || '2026';
+    return [
+      { id: 'todos', label: 'Todos los periodos (acumulado)', short: 'Todos', subtitle: `${firstM} a ${lastM} ${yr}`, disabled: activeAvailableMonths.length === 0 },
+      ...ALL_MONTH_META.map((m) => {
+        const hasData = availableMonthsSet.has(m.key);
+        return {
+          id: m.key as CarteraPeriodMode,
+          label: m.label,
+          short: m.short,
+          subtitle: hasData ? '' : 'Sin información disponible',
+          disabled: !hasData,
+        };
+      }),
+    ];
+  }, [activeAvailableMonths, availableMonthsSet, sheetData]);
 
   // Etiqueta del periodo seleccionado para el botón desplegable
   const currentPeriodLabel = useMemo(() => {
@@ -170,48 +222,16 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
     return 'Septiembre';
   }, [currentPeriod, periodosList]);
 
-  // Configuración de columnas según el periodo activo (mes individual o todos de enero a septiembre)
+  // Configuración de columnas según el periodo activo (mes individual o todos disponibles)
   const periodConfigs: PeriodoColumnConfig[] = useMemo(() => {
-    if (currentPeriod === 'enero') {
-      return [{ key: 'enero', label: 'ENERO' }];
+    if (currentPeriod !== 'todos') {
+      const found = ALL_MONTH_META.find((m) => m.key === currentPeriod);
+      return [{ key: currentPeriod as MesKey, label: (found?.label || currentPeriod).toUpperCase() }];
     }
-    if (currentPeriod === 'febrero') {
-      return [{ key: 'febrero', label: 'FEBRERO' }];
-    }
-    if (currentPeriod === 'marzo') {
-      return [{ key: 'marzo', label: 'MARZO' }];
-    }
-    if (currentPeriod === 'abril') {
-      return [{ key: 'abril', label: 'ABRIL' }];
-    }
-    if (currentPeriod === 'mayo') {
-      return [{ key: 'mayo', label: 'MAYO' }];
-    }
-    if (currentPeriod === 'junio') {
-      return [{ key: 'junio', label: 'JUNIO' }];
-    }
-    if (currentPeriod === 'julio') {
-      return [{ key: 'julio', label: 'JULIO' }];
-    }
-    if (currentPeriod === 'agosto') {
-      return [{ key: 'agosto', label: 'AGOSTO' }];
-    }
-    if (currentPeriod === 'septiembre') {
-      return [{ key: 'septiembre', label: 'SEPTIEMBRE' }];
-    }
-    // Modo Todos / Acumulado Enero a Septiembre
-    return [
-      { key: 'enero', label: 'ENERO' },
-      { key: 'febrero', label: 'FEBRERO' },
-      { key: 'marzo', label: 'MARZO' },
-      { key: 'abril', label: 'ABRIL' },
-      { key: 'mayo', label: 'MAYO' },
-      { key: 'junio', label: 'JUNIO' },
-      { key: 'julio', label: 'JULIO' },
-      { key: 'agosto', label: 'AGOSTO' },
-      { key: 'septiembre', label: 'SEPTIEMBRE' },
-    ];
-  }, [currentPeriod]);
+    return ALL_MONTH_META
+      .filter((m) => availableMonthsSet.has(m.key))
+      .map((m) => ({ key: m.key, label: m.label.toUpperCase() }));
+  }, [currentPeriod, availableMonthsSet]);
 
   // Estado para agrupar / desagrupar renglones de detalle (las partidas) - agrupado por defecto
   const [isGrouped, setIsGrouped] = useState<boolean>(true);
@@ -227,6 +247,9 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
     julio: false,
     agosto: false,
     septiembre: false,
+    octubre: false,
+    noviembre: false,
+    diciembre: false,
   });
 
   // Verificar si todas las columnas del modo actual están agrupadas (ocultas)
@@ -256,15 +279,20 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
 
   // Filtrar renglones según estado de agrupación
   const displayedRows: MatrizCreditoRow9Meses[] = isGrouped 
-    ? CARTERA_CREDITO_ROWS_9_MESES.filter((r) => r.rowType !== 'detail')
-    : CARTERA_CREDITO_ROWS_9_MESES;
+    ? activeRows.filter((r) => r.rowType !== 'detail')
+    : activeRows;
 
   const handleExportPdf = () => {
     exportCarteraCreditoPdf({
       period: currentPeriod,
       year: anioDisplayLabel,
-      responsable: 'MIGUEL PUEBLA',
-      area: 'NEGOCIOS FINANCIEROS',
+      responsable: sheetData?.responsable || 'MIGUEL PUEBLA',
+      area: sheetData?.area || 'NEGOCIOS FINANCIEROS',
+      sociedad: sheetData?.sociedad,
+      rows: activeRows,
+      kpisByMonth: activeKpisByMonth,
+      availableMonths: activeAvailableMonths,
+      umbralInfo: sheetData?.umbralInfo,
       unit,
       filename: `Liverpool_KPI_Cartera_Credito_${currentPeriod}`,
     });
@@ -732,21 +760,27 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
 
               // Función auxiliar para renderizar la celda fija vertical de UMBRAL DEFINIDO (abarca todos los renglones)
               const renderUmbralDefinidoCell = () => {
-                const activeMonthKey: MesKey = (currentPeriod !== 'todos' && currentPeriod in CARTERA_CREDITO_KPIS_POR_MES)
+                const activeMonthKey: MesKey = (currentPeriod !== 'todos' && currentPeriod in activeKpisByMonth)
                   ? (currentPeriod as MesKey)
-                  : 'septiembre';
-                const partidasHeaderRow = CARTERA_CREDITO_ROWS_9_MESES.find(r => r.id === 'partidas-conciliacion');
-                const partidasVal = partidasHeaderRow?.periods[activeMonthKey]?.total;
+                  : defaultMonth;
+                const partidasHeaderRow = activeRows.find(
+                  (r) => r.rowType === 'partidas_header' || r.id === 'partidas-conciliacion'
+                );
+                const partidasVal =
+                  sheetData?.umbralInfo?.partidasConciliacionByMonth?.[activeMonthKey] ??
+                  partidasHeaderRow?.periods[activeMonthKey]?.total;
                 const valPartidasKpi = typeof partidasVal === 'number' ? partidasVal : -14168584.12;
 
-                const valAcumulado = 15679646;
-                const valUmbralDefinido = -16463628;
+                const valAcumulado = sheetData?.umbralInfo?.promedioAcumulado || 15679646;
+                const umbralPctVal = sheetData?.umbralInfo?.umbralPct ?? 5.0;
+                const valUmbralDefinido = sheetData?.umbralInfo?.umbralDefinido || -16463628;
+                const yearLabel = selectedYear === 'all' ? (sheetData?.availableYears?.[0] || '2026') : selectedYear;
 
                 const resAcumulado = formatCurrencyValue(valAcumulado, unit, { decimals: 0 });
                 const resUmbralDefinido = formatCurrencyValue(valUmbralDefinido, unit, { decimals: 0 });
                 const resPartidasKpi = formatCurrencyValue(valPartidasKpi, unit, { decimals: 0 });
 
-                const activeKpi = CARTERA_CREDITO_KPIS_POR_MES[activeMonthKey] ?? 2.0;
+                const activeKpi = activeKpisByMonth[activeMonthKey] ?? 2.0;
 
                 return (
                   <td 
@@ -762,15 +796,15 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
 
                         <div className="space-y-2.5 text-[17px]">
                           <div className="flex items-center justify-between gap-2 whitespace-nowrap">
-                            <span className="text-slate-600 font-medium text-[17px]">Promedio a {selectedYear}:</span>
+                            <span className="text-slate-600 font-medium text-[17px]">Promedio a {yearLabel}:</span>
                             <span className="font-mono font-bold text-slate-800 text-[17px]">{resAcumulado.formatted}</span>
                           </div>
                           <div className="flex items-center justify-between gap-2 whitespace-nowrap">
-                            <span className="text-slate-600 font-medium text-[17px]">Umbral 5%:</span>
-                            <span className="font-mono font-bold text-slate-800 text-[17px]">5.0%</span>
+                            <span className="text-slate-600 font-medium text-[17px]">Umbral {umbralPctVal.toFixed(0)}%:</span>
+                            <span className="font-mono font-bold text-slate-800 text-[17px]">{umbralPctVal.toFixed(1)}%</span>
                           </div>
                           <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 whitespace-nowrap">
-                            <span className="text-slate-800 font-bold text-[17px]">Umbral Definido {selectedYear}:</span>
+                            <span className="text-slate-800 font-bold text-[17px]">Umbral Definido {yearLabel}:</span>
                             <span className="font-mono font-black text-red-600 text-[18px]">{resUmbralDefinido.formatted}</span>
                           </div>
                         </div>

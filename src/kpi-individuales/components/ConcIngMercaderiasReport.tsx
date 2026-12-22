@@ -19,6 +19,8 @@ import {
   RotateCcw,
   Calendar,
   Clock,
+  LogIn,
+  RefreshCw,
 } from 'lucide-react';
 import {
   CONC_ING_MERCADERIAS_METADATA,
@@ -32,6 +34,7 @@ import { formatCurrencyValue } from '../utils/currencyFormatters';
 import { getKpiSemaforo } from '../utils/kpiFormatters';
 import { PdfExportButton } from './PdfExportButton';
 import { exportMercaderiasMatrixPdf } from '../utils/exportMercaderiasPdf';
+import { useOperativosSheets } from '../hooks/useOperativosSheets';
 
 interface ConcIngMercaderiasReportProps {
   className?: string;
@@ -39,9 +42,14 @@ interface ConcIngMercaderiasReportProps {
   totalRubros?: number;
 }
 
-type PeriodoFilter = 'Q1' | 'Q2' | 'Q3' | 'Q4' | 'todos';
-
 const DEFAULT_GLOSARIO_IMAGE = '/assets/aistudio/image_298a52ca.png';
+
+const QUARTER_LABELS: Record<string, string> = {
+  Q1: 'Primer Periodo (Q1)',
+  Q2: 'Segundo Periodo (Q2)',
+  Q3: 'Tercer Periodo (Q3)',
+  Q4: 'Cuarto Periodo (Q4)',
+};
 
 export const ConcIngMercaderiasReport: React.FC<ConcIngMercaderiasReportProps> = ({
   className = '',
@@ -49,6 +57,15 @@ export const ConcIngMercaderiasReport: React.FC<ConcIngMercaderiasReportProps> =
   totalRubros = 12,
 }) => {
   const { unit } = useCurrencyUnit();
+  const {
+    mercaderias,
+    isSyncing,
+    needsAuth,
+    syncError,
+    refreshFromSheets,
+    connectGoogleAndSync,
+  } = useOperativosSheets(true);
+
   const [selectedPeriodos, setSelectedPeriodos] = useState<string[]>(['todos']);
   const [selectedAnio, setSelectedAnio] = useState<string>('all');
   const [isTopAnioOpen, setIsTopAnioOpen] = useState(false);
@@ -60,10 +77,44 @@ export const ConcIngMercaderiasReport: React.FC<ConcIngMercaderiasReportProps> =
   const refTopAnio = useRef<HTMLDivElement>(null);
   const refTopPeriodo = useRef<HTMLDivElement>(null);
 
-  const aniosList = useMemo(() => [
-    { id: 'all', label: 'Todos los Años' },
-    { id: '2026', label: '2026' },
-  ], []);
+  const activeMeta = useMemo(() => {
+    if (mercaderias?.metadata) {
+      return mercaderias.metadata;
+    }
+    return {
+      area: CONC_ING_MERCADERIAS_METADATA.area,
+      responsable: CONC_ING_MERCADERIAS_METADATA.responsable,
+      sociedad: CONC_ING_MERCADERIAS_METADATA.sociedad,
+      kpiGlobal: CONC_ING_MERCADERIAS_METADATA.kpiGlobal,
+      quartersKpi: {
+        Q1: CONC_ING_MERCADERIAS_METADATA.q1,
+        Q2: CONC_ING_MERCADERIAS_METADATA.q2,
+        Q3: CONC_ING_MERCADERIAS_METADATA.q3 ?? 2.8,
+      } as Record<string, number>,
+    };
+  }, [mercaderias]);
+
+  const activeBlocks: VariacionPeriodoBlock[] = useMemo(() => {
+    if (mercaderias?.blocks?.length) {
+      return mercaderias.blocks;
+    }
+    return CONC_ING_MERCADERIAS_BLOCKS;
+  }, [mercaderias]);
+
+  const activeTodosBlock: VariacionPeriodoBlock = useMemo(() => {
+    if (mercaderias?.todosBlock?.rows?.length) {
+      return mercaderias.todosBlock;
+    }
+    return CONC_ING_MERCADERIAS_TODOS_BLOCK;
+  }, [mercaderias]);
+
+  const aniosList = useMemo(() => {
+    const years = mercaderias?.years?.length ? mercaderias.years : ['2026'];
+    return [
+      { id: 'all', label: 'Todos los Años' },
+      ...years.map((y) => ({ id: y, label: y })),
+    ];
+  }, [mercaderias]);
 
   const anioDisplayLabel = useMemo(() => {
     if (!selectedAnio || selectedAnio === 'all' || selectedAnio === 'todos') {
@@ -77,33 +128,14 @@ export const ConcIngMercaderiasReport: React.FC<ConcIngMercaderiasReportProps> =
       return 'Todos los periodos (acumulado)';
     }
     if (selectedPeriodos.length === 1) {
-      if (selectedPeriodos[0] === 'Q1') return 'Primer Periodo (Q1)';
-      if (selectedPeriodos[0] === 'Q2') return 'Segundo Periodo (Q2)';
-      if (selectedPeriodos[0] === 'Q3') return 'Tercer Periodo (Q3)';
-      if (selectedPeriodos[0] === 'Q4') return 'Cuarto Periodo (Q4)';
-      return selectedPeriodos[0];
+      const q = selectedPeriodos[0];
+      return QUARTER_LABELS[q] || q;
     }
-    if (selectedPeriodos.includes('Q1') && selectedPeriodos.includes('Q2') && selectedPeriodos.includes('Q3')) {
+    if (activeBlocks.length > 0 && activeBlocks.every((b) => selectedPeriodos.includes(b.periodo))) {
       return 'Todos los periodos (acumulado)';
     }
     return `Periodos: ${selectedPeriodos.join(', ')}`;
-  }, [selectedPeriodos]);
-
-  const handleTogglePeriodo = (key: string) => {
-    if (key === 'todos') {
-      setSelectedPeriodos(['todos']);
-      return;
-    }
-    setSelectedPeriodos((prev) => {
-      const withoutTodos = prev.filter((p) => p !== 'todos');
-      if (withoutTodos.includes(key)) {
-        if (withoutTodos.length === 1) return ['todos'];
-        return withoutTodos.filter((p) => p !== key);
-      } else {
-        return [...withoutTodos, key];
-      }
-    });
-  };
+  }, [selectedPeriodos, activeBlocks]);
 
   // Escuchar tecla Esc para cerrar visor de imagen en pantalla completa
   useEffect(() => {
@@ -211,26 +243,33 @@ export const ConcIngMercaderiasReport: React.FC<ConcIngMercaderiasReportProps> =
     }
   };
 
-  const { responsable, area, sociedad, q1, q2, q3 } = CONC_ING_MERCADERIAS_METADATA;
+  const { responsable, area, sociedad } = activeMeta;
 
   // Filtrar bloques según el periodo seleccionado:
-  // Si selecciona 'todos', se muestra una sola matriz consolidada con suma de Q1, Q2 y Q3 y promedio de KPI
-  const visibleBlocks: VariacionPeriodoBlock[] =
-    selectedPeriodos.includes('todos')
-      ? [CONC_ING_MERCADERIAS_TODOS_BLOCK]
-      : CONC_ING_MERCADERIAS_BLOCKS.filter((b) => selectedPeriodos.includes(b.periodo));
+  // Si selecciona 'todos', se muestra una sola matriz consolidada con suma de los Qs disponibles y promedio de KPI
+  const visibleBlocks: VariacionPeriodoBlock[] = useMemo(() => {
+    if (selectedPeriodos.includes('todos')) {
+      return [activeTodosBlock];
+    }
+    const filtered = activeBlocks.filter((b) => selectedPeriodos.includes(b.periodo));
+    return filtered.length > 0 ? filtered : [activeTodosBlock];
+  }, [selectedPeriodos, activeTodosBlock, activeBlocks]);
 
-  // KPI dinámico según selección: Q1=3.5, Q2=2.8, Q3=2.8, todos=3.0
-  const currentKpi =
-    selectedPeriodos.includes('todos') || selectedPeriodos.length > 1
-      ? CONC_ING_MERCADERIAS_METADATA.kpiGlobal
-      : selectedPeriodos.includes('Q1')
-      ? q1
-      : selectedPeriodos.includes('Q2')
-      ? q2
-      : selectedPeriodos.includes('Q3')
-      ? (q3 ?? 2.8)
-      : CONC_ING_MERCADERIAS_METADATA.kpiGlobal;
+  // KPI dinámico según selección
+  const currentKpi = useMemo(() => {
+    if (selectedPeriodos.includes('todos') || selectedPeriodos.length > 1) {
+      return activeMeta.kpiGlobal;
+    }
+    const qKey = selectedPeriodos[0];
+    const blockMatch = activeBlocks.find((b) => b.periodo === qKey);
+    if (blockMatch) {
+      return blockMatch.totales.kpi;
+    }
+    if (qKey && activeMeta.quartersKpi[qKey] !== undefined) {
+      return activeMeta.quartersKpi[qKey];
+    }
+    return activeMeta.kpiGlobal;
+  }, [selectedPeriodos, activeMeta, activeBlocks]);
 
   const handleExportMatrixPdf = () => {
     exportMercaderiasMatrixPdf({
@@ -247,45 +286,32 @@ export const ConcIngMercaderiasReport: React.FC<ConcIngMercaderiasReportProps> =
 
   const formatKpi = (val: number) => val.toFixed(1);
 
-  const formatDifVentas = (val: string) => {
-    if (!val || val === '-') return '-';
-    const isNegative = val.startsWith('(') && val.endsWith(')');
-    const cleanStr = val.replace(/[()]/g, '').replace(/,/g, '');
-    const num = parseFloat(cleanStr);
-    if (isNaN(num)) return val;
-    const rounded = Math.round(num);
-    const formatted = Math.abs(rounded).toLocaleString('en-US');
-    return isNegative || rounded < 0 ? `(${formatted})` : formatted;
-  };
+  const PERIODOS_MERCADERIAS = useMemo(() => {
+    const baseQuarters = ['Q1', 'Q2', 'Q3', 'Q4'];
+    const dynamicQuarters = activeBlocks.map((b) => b.periodo);
+    const orderedQuarters = Array.from(new Set([...baseQuarters, ...dynamicQuarters]));
+    const availableKeys = activeBlocks.map((b) => b.periodo);
 
-  const periodoLabels: Record<PeriodoFilter, string> = {
-    Q1: 'Periodo Q1',
-    Q2: 'Periodo Q2',
-    Q3: 'Periodo Q3',
-    Q4: 'Periodo Q4',
-    todos: 'Todos los Periodos (Q1 + Q2 + Q3)',
-  };
-
-  const PERIODOS_MERCADERIAS = useMemo(() => [
-    { id: 'todos', nombre: 'Todos los periodos (acumulado)', kpi: '3.0', hasData: true, detail: 'Q1 + Q2 + Q3' },
-    { id: 'Q1', nombre: 'Primer Periodo (Q1)', kpi: '3.5', hasData: true, detail: '6 cruces' },
-    { id: 'Q2', nombre: 'Segundo Periodo (Q2)', kpi: '2.8', hasData: true, detail: '6 cruces' },
-    { id: 'Q3', nombre: 'Tercer Periodo (Q3)', kpi: '2.8', hasData: true, detail: '6 cruces' },
-    { id: 'Q4', nombre: 'Cuarto Periodo (Q4)', kpi: '—', hasData: false, detail: 'Sin datos' },
-  ], []);
-
-  const periodoBadgeLabel = useMemo(() => {
-    if (selectedPeriodos.includes('todos')) {
-      return 'Todos • KPI 3.0';
-    }
-    if (selectedPeriodos.length === 1) {
-      if (selectedPeriodos[0] === 'Q1') return 'Q1 • KPI 3.5';
-      if (selectedPeriodos[0] === 'Q2') return 'Q2 • KPI 2.8';
-      if (selectedPeriodos[0] === 'Q3') return 'Q3 • KPI 2.8';
-      if (selectedPeriodos[0] === 'Q4') return 'Q4 • Sin datos';
-    }
-    return `KPI ${formatKpi(currentKpi)}`;
-  }, [selectedPeriodos, currentKpi]);
+    return [
+      {
+        id: 'todos',
+        nombre: 'Todos los periodos (acumulado)',
+        kpi: formatKpi(activeMeta.kpiGlobal),
+        hasData: availableKeys.length > 0,
+        detail: availableKeys.length > 0 ? availableKeys.join(' + ') : 'Sin datos',
+      },
+      ...orderedQuarters.map((q) => {
+        const block = activeBlocks.find((b) => b.periodo === q);
+        return {
+          id: q,
+          nombre: QUARTER_LABELS[q] || `Periodo ${q}`,
+          kpi: block ? formatKpi(block.totales.kpi) : '—',
+          hasData: Boolean(block && block.rows.length > 0),
+          detail: block ? `${block.rows.length} cruces` : 'Sin datos',
+        };
+      }),
+    ];
+  }, [activeBlocks, activeMeta]);
 
   return (
     <div
@@ -306,10 +332,41 @@ export const ConcIngMercaderiasReport: React.FC<ConcIngMercaderiasReportProps> =
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-end md:self-center">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-emerald-600 text-white border border-emerald-500 shadow-2xs">
+          <span
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black text-white border shadow-2xs ${
+              currentKpi >= 2.8
+                ? 'bg-emerald-600 border-emerald-500'
+                : currentKpi >= 2.0
+                ? 'bg-amber-600 border-amber-500'
+                : 'bg-rose-600 border-rose-500'
+            }`}
+          >
             <CheckCircle2 className="w-3.5 h-3.5 text-white" />
-            META CUMPLIDA (KPI {formatKpi(currentKpi)})
+            {currentKpi >= 2.8 ? 'META CUMPLIDA' : currentKpi >= 2.0 ? 'EN SEGUIMIENTO' : 'ATENCIÓN REQUERIDA'} (KPI {formatKpi(currentKpi)})
           </span>
+
+          {needsAuth ? (
+            <button
+              type="button"
+              onClick={connectGoogleAndSync}
+              disabled={isSyncing}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-amber-400 hover:bg-amber-300 text-slate-900 border border-amber-200 transition-all shadow-2xs cursor-pointer disabled:opacity-60"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              {isSyncing ? 'Conectando...' : 'Conectar Google Sheets'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void refreshFromSheets()}
+              disabled={isSyncing}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-white/15 hover:bg-white/25 text-white border border-white/30 transition-all shadow-2xs cursor-pointer disabled:opacity-60"
+              title="Actualizar Mercaderías desde Google Sheets (hoja MERCADERIAS)"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              {isSyncing ? 'Sincronizando...' : 'Actualizar Sheets'}
+            </button>
+          )}
 
           <PdfExportButton
             elementId="rubro-conc-ing-mercaderias"
@@ -331,6 +388,12 @@ export const ConcIngMercaderiasReport: React.FC<ConcIngMercaderiasReportProps> =
           </button>
         </div>
       </div>
+
+      {syncError && !mercaderias && (
+        <div className="mx-5 mt-4 px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 font-semibold">
+          {syncError}
+        </div>
+      )}
 
       {/* APARTADO: OBJETIVO + GLOSARIO DE CONCEPTOS (Lado Izquierdo) + RECTÁNGULO ROSA CLARO PARA IMAGEN (Lado Derecho) */}
       <div className="p-5 sm:p-6 bg-pink-50/30 border-b border-pink-100 space-y-4">
@@ -671,7 +734,7 @@ export const ConcIngMercaderiasReport: React.FC<ConcIngMercaderiasReportProps> =
                     const isSelected =
                       p.id === 'todos'
                         ? selectedPeriodos.includes('todos') ||
-                          (selectedPeriodos.includes('Q1') && selectedPeriodos.includes('Q2') && selectedPeriodos.includes('Q3'))
+                          (activeBlocks.length > 0 && activeBlocks.every((b) => selectedPeriodos.includes(b.periodo)))
                         : selectedPeriodos.includes(p.id) && !selectedPeriodos.includes('todos');
 
                     return (

@@ -1,0 +1,1679 @@
+import * as XLSX from 'xlsx';
+import type {
+  MatrizCreditoRow9Meses,
+  MesKey,
+  PeriodoData,
+} from '../data/carteraCredito9MesesData';
+import type { LigadoSociedadRow } from '../data/ligadoContElectData';
+import type {
+  VariacionPeriodoBlock,
+  VariacionSistemaRow,
+} from '../data/concIngMercaderiasData';
+import type { SheetsAuthFailureReason } from './ivaIsrSheetsSync';
+
+export const OPERATIVOS_SHEET_URL =
+  'https://docs.google.com/spreadsheets/d/1aPB_kZFVlrBRV3r-fN9M1iQdgTvSU0v3g9Abcy8FPII/edit?usp=sharing';
+export const OPERATIVOS_FILE_ID = '1aPB_kZFVlrBRV3r-fN9M1iQdgTvSU0v3g9Abcy8FPII';
+
+export class OperativosSheetsAuthRequiredError extends Error {
+  reason: SheetsAuthFailureReason;
+  constructor(message: string, reason: SheetsAuthFailureReason = 'missing_auth') {
+    super(message);
+    this.name = 'OperativosSheetsAuthRequiredError';
+    this.reason = reason;
+  }
+}
+
+export interface DynamicProveedorRow {
+  num: number;
+  kpi: string;
+  criterioEvaluacion: string;
+  liverpool: Record<string, number | null>;
+  suburbia: Record<string, number | null>;
+  kpiPromedio: Record<string, number | null>;
+}
+
+export interface DynamicProveedoresTotal {
+  liverpool: Record<string, number | null>;
+  suburbia: Record<string, number | null>;
+  kpiPromedio: Record<string, number | null>;
+}
+
+export interface CarteraCreditoSheetData {
+  rows: MatrizCreditoRow9Meses[];
+  kpisByMonth: Record<string, number>;
+  availableMonths: MesKey[];
+  availableYears: string[];
+  umbralInfo: {
+    promedioAcumulado: number;
+    umbralPct: number;
+    umbralDefinido: number;
+    partidasConciliacionByMonth: Record<string, number>;
+  };
+  responsable: string;
+  area: string;
+  sociedad: string;
+  kpiGlobal: number;
+  sheetTitle: string;
+}
+
+export interface ProveedoresSheetData {
+  rows: DynamicProveedorRow[];
+  totalPromedio: DynamicProveedoresTotal;
+  quarters: string[];
+  kpiGlobal: number;
+  contralor: string;
+  area: string;
+  sheetTitle: string;
+}
+
+export interface LigadoSheetData {
+  rows: LigadoSociedadRow[];
+  quarters: string[];
+  kpiGlobal: number;
+  sheetTitle: string;
+}
+
+export interface MercaderiasMetadata {
+  area: string;
+  responsable: string;
+  sociedad: string;
+  kpiGlobal: number;
+  quartersKpi: Record<string, number>;
+}
+
+export interface MercaderiasSheetData {
+  metadata: MercaderiasMetadata;
+  blocks: VariacionPeriodoBlock[];
+  todosBlock: VariacionPeriodoBlock;
+  years: string[];
+  sheetTitle: string;
+}
+
+export interface OperativosSheetsBundle {
+  credito: CarteraCreditoSheetData | null;
+  proveedores: ProveedoresSheetData | null;
+  ligado: LigadoSheetData | null;
+  mercaderias: MercaderiasSheetData | null;
+  syncedAt: string;
+  warnings: string[];
+}
+
+interface InspectedSheetTab {
+  sheetId: number;
+  title: string;
+  hidden?: boolean;
+  rowCount?: number;
+  columnCount?: number;
+  previewRows?: unknown[][];
+}
+
+const ALL_MONTHS_ORDER: MesKey[] = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+];
+
+function normalizeText(value: unknown): string {
+  return String(value ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseSheetNumber(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  const raw = String(value ?? '').trim();
+  if (!raw || raw === '-' || raw === '—' || raw === 'N/A' || raw === 'n/a') {
+    return null;
+  }
+  const isParenNeg = /^\(.*\)$/.test(raw);
+  let cleaned = raw
+    .replace(/[()]/g, '')
+    .replace(/[$MXN\s]/gi, '')
+    .replace(/%/g, '');
+
+  // Handle European vs US thousands/decimals
+  const hasComma = cleaned.includes(',');
+  const hasDot = cleaned.includes('.');
+  if (hasComma && hasDot) {
+    if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
+      cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+    } else {
+      cleaned = cleaned.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    const parts = cleaned.split(',');
+    if (parts.length === 2 && parts[1].length <= 2 && parts[0].replace('-', '').length <= 3) {
+      cleaned = cleaned.replace(',', '.');
+    } else {
+      cleaned = cleaned.replace(/,/g, '');
+    }
+  }
+
+  cleaned = cleaned.replace(/[^\d.-]/g, '');
+  if (!cleaned || cleaned === '-' || cleaned === '.') return null;
+  const num = Number(cleaned);
+  if (!Number.isFinite(num)) return null;
+  return isParenNeg ? -Math.abs(num) : num;
+}
+
+function normalizeQuarterCode(raw: unknown, style: 'Q_FIRST' | 'NUM_FIRST' = 'Q_FIRST'): string | null {
+  const n = normalizeText(raw).toUpperCase();
+  if (!n) return null;
+
+  const qMatch =
+    n.match(/\bQ\s*([1-8])\b/) ||
+    n.match(/\b([1-8])\s*Q\b/) ||
+    n.match(/\b([1-8])\s*(?:ER|DO|TO)?\s*TRIMESTRE\b/) ||
+    n.match(/\bTRIMESTRE\s*([1-8])\b/);
+
+  let num: string | null = qMatch ? qMatch[1] : null;
+  if (!num) {
+    if (n.includes('PRIMER') && n.includes('TRIM')) num = '1';
+    else if (n.includes('SEGUNDO') && n.includes('TRIM')) num = '2';
+    else if (n.includes('TERCER') && n.includes('TRIM')) num = '3';
+    else if (n.includes('CUARTO') && n.includes('TRIM')) num = '4';
+  }
+  if (!num) return null;
+  return style === 'NUM_FIRST' ? `${num}Q` : `Q${num}`;
+}
+
+function sortQuarters(quarters: Iterable<string>, style: 'Q_FIRST' | 'NUM_FIRST'): string[] {
+  const unique = Array.from(new Set(quarters));
+  return unique.sort((a, b) => {
+    const na = Number(a.replace(/\D/g, '')) || 99;
+    const nb = Number(b.replace(/\D/g, '')) || 99;
+    if (na !== nb) return na - nb;
+    return a.localeCompare(b);
+  }).map((q) => {
+    const digits = q.replace(/\D/g, '');
+    if (!digits) return q;
+    return style === 'NUM_FIRST' ? `${digits}Q` : `Q${digits}`;
+  });
+}
+
+function normalizeMonthKey(raw: unknown): MesKey | null {
+  const n = normalizeText(raw);
+  if (!n) return null;
+  if (n.includes('enero') || /\bene\b/.test(n) || n.startsWith('ene-') || n.startsWith('ene ')) return 'enero';
+  if (n.includes('febrero') || /\bfeb\b/.test(n) || n.startsWith('feb-') || n.startsWith('feb ')) return 'febrero';
+  if (n.includes('marzo') || /\bmar\b/.test(n) || n.startsWith('mar-') || n.startsWith('mar ')) return 'marzo';
+  if (n.includes('abril') || /\babr\b/.test(n) || n.startsWith('abr-') || n.startsWith('abr ')) return 'abril';
+  if (n.includes('mayo') || /\bmay\b/.test(n) || n.startsWith('may-') || n.startsWith('may ')) return 'mayo';
+  if (n.includes('junio') || /\bjun\b/.test(n) || n.startsWith('jun-') || n.startsWith('jun ')) return 'junio';
+  if (n.includes('julio') || /\bjul\b/.test(n) || n.startsWith('jul-') || n.startsWith('jul ')) return 'julio';
+  if (n.includes('agosto') || /\bago\b/.test(n) || n.startsWith('ago-') || n.startsWith('ago ')) return 'agosto';
+  if (n.includes('septiembre') || n.includes('setiembre') || /\bsep\b/.test(n) || /\bsept\b/.test(n) || n.startsWith('sep-') || n.startsWith('sep ')) return 'septiembre';
+  if (n.includes('octubre') || /\boct\b/.test(n) || n.startsWith('oct-') || n.startsWith('oct ')) return 'octubre';
+  if (n.includes('noviembre') || /\bnov\b/.test(n) || n.startsWith('nov-') || n.startsWith('nov ')) return 'noviembre';
+  if (n.includes('diciembre') || /\bdic\b/.test(n) || n.startsWith('dic-') || n.startsWith('dic ')) return 'diciembre';
+  return null;
+}
+
+function createEmptyPeriodoData(): PeriodoData {
+  return {
+    creditoLiverpool: null,
+    visaLiverpool: null,
+    visaSbb: null,
+    creditoSbb: null,
+    minipagos: null,
+    total: null,
+  };
+}
+
+function createEmptyAllMonthsPeriods(): Record<MesKey, PeriodoData> {
+  return {
+    enero: createEmptyPeriodoData(),
+    febrero: createEmptyPeriodoData(),
+    marzo: createEmptyPeriodoData(),
+    abril: createEmptyPeriodoData(),
+    mayo: createEmptyPeriodoData(),
+    junio: createEmptyPeriodoData(),
+    julio: createEmptyPeriodoData(),
+    agosto: createEmptyPeriodoData(),
+    septiembre: createEmptyPeriodoData(),
+    octubre: createEmptyPeriodoData(),
+    noviembre: createEmptyPeriodoData(),
+    diciembre: createEmptyPeriodoData(),
+  };
+}
+
+function classifyCreditoRowType(concepto: string): MatrizCreditoRow9Meses['rowType'] {
+  const n = normalizeText(concepto);
+  if (n.includes('saldo de credito') || n.includes('saldo credito') || n.includes('sistema de credito')) {
+    return 'sistema_credito';
+  }
+  if (n.includes('partidas en conciliacion') && !n.includes('control de ingresos')) {
+    return 'partidas_header';
+  }
+  if (n.includes('tarjeta garantizada')) {
+    return 'tarjeta_garantizada';
+  }
+  if (n.includes('saldo contabilidad') || n.includes('(sap)') || n.includes('saldo sap')) {
+    return 'saldo_sap';
+  }
+  if (n === 'diferencia' || n.startsWith('diferencia ')) {
+    return 'diferencia';
+  }
+  if (n === 'subtotal' || n === 'total' || n.startsWith('subtotal ') || n === 'total final') {
+    return 'total_sistema';
+  }
+  return 'detail';
+}
+
+function mapCreditoRowId(concepto: string, idx: number): string {
+  const n = normalizeText(concepto);
+  if (n.includes('saldo de credito') || n.includes('saldo credito')) return 'saldo-de-credito';
+  if (n.includes('partidas en conciliacion') && !n.includes('control de ingresos')) return 'partidas-conciliacion';
+  if (n.includes('reject') && n.includes('15') && !n.includes('batch')) return 'total-reject-reentry-r15';
+  if (n.includes('batch') || n.includes('asmw')) return 'reject-reentry-batches';
+  if (n.includes('warehoused') || n.includes('r-33') || n.includes('r 33') || n.includes('r33')) return 'total-warehoused-transactions';
+  if (n.includes('estacionamiento')) return 'estacionamientos';
+  if (n.includes('entradas y salidas') || n.includes('wb')) return 'entradas-salidas-wb';
+  if (n.includes('control de ingresos')) return 'partidas-control-ingresos';
+  if (n === 'subtotal' || n.startsWith('subtotal ')) return 'subtotal-conciliacion';
+  if (n.includes('tarjeta garantizada')) return 'tarjeta-garantizada';
+  if (n === 'total' || n === 'total final') return 'total-final';
+  if (n.includes('saldo contabilidad') || n.includes('sap')) return 'saldo-contabilidad-sap';
+  if (n.startsWith('diferencia')) return 'diferencia';
+  return `credito-row-${idx}`;
+}
+
+function detectChannelKey(raw: unknown): keyof PeriodoData | null {
+  const n = normalizeText(raw);
+  if (!n) return null;
+  if (n === 'total' || n.includes('total sistema') || n.includes('total cuentas') || n.includes('consolidado')) {
+    return 'total';
+  }
+  if ((n.includes('credito') && n.includes('liverpool')) || n.includes('vpl credito') || n.includes('11490009') && !n.includes('sbb')) {
+    return 'creditoLiverpool';
+  }
+  if (n.includes('visa') && (n.includes('liverpool') || n.includes('liv'))) {
+    return 'visaLiverpool';
+  }
+  if (n.includes('visa') && (n.includes('sbb') || n.includes('suburbia'))) {
+    return 'visaSbb';
+  }
+  if ((n.includes('credito') && (n.includes('sbb') || n.includes('suburbia'))) || n.includes('11490011')) {
+    return 'creditoSbb';
+  }
+  if (n.includes('minipago') || n.includes('mini pago') || n.includes('consumo') || n.includes('11490013') || n.includes('11490014')) {
+    return 'minipagos';
+  }
+  return null;
+}
+
+export function parseCreditoMatrix(matrix: unknown[][], sheetTitle: string): CarteraCreditoSheetData {
+  const cleanRows = (matrix || []).filter((r) => Array.isArray(r) && r.some((c) => String(c ?? '').trim() !== ''));
+  const maxCols = cleanRows.reduce((m, r) => Math.max(m, r.length), 0);
+
+  let responsable = 'MIGUEL PUEBLA';
+  let area = 'NEGOCIOS FINANCIEROS';
+  let sociedad = '110- DISTRIBUIDORA LIVERPOOL, SA DE CV';
+  let promedioAcumulado = 0;
+  let umbralPct = 5.0;
+  let umbralDefinido = 0;
+  const kpisByMonth: Record<string, number> = {};
+  const availableYearsSet = new Set<string>();
+
+  // Scan metadata / years / umbral KPI blocks anywhere in the sheet
+  for (let r = 0; r < cleanRows.length; r++) {
+    const row = cleanRows[r];
+    for (let c = 0; c < row.length; c++) {
+      const cellStr = String(row[c] ?? '').trim();
+      const norm = normalizeText(cellStr);
+      if (!norm) continue;
+
+      const yearMatches = cellStr.match(/\b(202[0-9])\b/g);
+      if (yearMatches && r < 12) {
+        yearMatches.forEach((y) => availableYearsSet.add(y));
+      }
+
+      const nextNonEmpty = () => {
+        for (let k = c + 1; k < Math.min(row.length, c + 4); k++) {
+          const val = String(row[k] ?? '').trim();
+          if (val) return val;
+        }
+        return '';
+      };
+
+      if ((norm === 'responsable' || norm === 'responsable:' || norm === 'contralor' || norm === 'contralor:') && c + 1 < row.length) {
+        const val = nextNonEmpty();
+        if (val && val.length > 2) responsable = val.toUpperCase();
+      } else if ((norm === 'area' || norm === 'area:' || norm === 'area responsable') && c + 1 < row.length) {
+        const val = nextNonEmpty();
+        if (val && val.length > 2) area = val.toUpperCase();
+      } else if ((norm === 'sociedad' || norm === 'sociedad:') && c + 1 < row.length) {
+        const val = nextNonEmpty();
+        if (val && val.length > 2) sociedad = val.toUpperCase();
+      } else if (norm.includes('promedio a') || norm === 'promedio acumulado' || norm === 'promedio') {
+        for (let k = c + 1; k < Math.min(row.length, c + 4); k++) {
+          const num = parseSheetNumber(row[k]);
+          if (num !== null && Math.abs(num) > 100) {
+            promedioAcumulado = num;
+            break;
+          }
+        }
+      } else if (norm.includes('umbral') && norm.includes('5%')) {
+        for (let k = c + 1; k < Math.min(row.length, c + 4); k++) {
+          const num = parseSheetNumber(row[k]);
+          if (num !== null) {
+            umbralPct = num <= 1 ? num * 100 : num;
+            break;
+          }
+        }
+      } else if (norm.includes('umbral definido')) {
+        for (let k = c + 1; k < Math.min(row.length, c + 4); k++) {
+          const num = parseSheetNumber(row[k]);
+          if (num !== null && Math.abs(num) > 100) {
+            umbralDefinido = num;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // Try Layout A: Horizontal Matrix (months across header columns)
+  let monthHeaderRowIdx = -1;
+  let bestMonthCount = 0;
+  for (let r = 0; r < Math.min(cleanRows.length, 15); r++) {
+    let count = 0;
+    const seen = new Set<MesKey>();
+    for (let c = 0; c < cleanRows[r].length; c++) {
+      const m = normalizeMonthKey(cleanRows[r][c]);
+      if (m && !seen.has(m)) {
+        seen.add(m);
+        count++;
+      }
+    }
+    if (count > bestMonthCount) {
+      bestMonthCount = count;
+      monthHeaderRowIdx = r;
+    }
+  }
+
+  const parsedRows: MatrizCreditoRow9Meses[] = [];
+  const monthColumnMap = new Map<number, { month: MesKey; channel: keyof PeriodoData }>();
+  let conceptColIdx = 0;
+
+  if (monthHeaderRowIdx >= 0 && bestMonthCount >= 1) {
+    // Check if there is a channel/product header row above or below monthHeaderRowIdx
+    const candidateHeaderRows = [
+      monthHeaderRowIdx - 1,
+      monthHeaderRowIdx,
+      monthHeaderRowIdx + 1,
+      monthHeaderRowIdx + 2,
+    ].filter((idx) => idx >= 0 && idx < cleanRows.length);
+
+    // Find concept column
+    for (const rIdx of candidateHeaderRows) {
+      for (let c = 0; c < cleanRows[rIdx].length; c++) {
+        const norm = normalizeText(cleanRows[rIdx][c]);
+        if (norm.includes('concepto') || norm.includes('rubro') || norm.includes('descripcion')) {
+          conceptColIdx = c;
+          break;
+        }
+      }
+    }
+
+    // Fill-forward months across monthHeaderRowIdx (handles merged cells in Google Sheets)
+    const monthRow = cleanRows[monthHeaderRowIdx];
+    const colMonths: (MesKey | null)[] = new Array(maxCols).fill(null);
+    let lastMonth: MesKey | null = null;
+
+    // Check if row above monthHeaderRowIdx or below has channels so we know how far merged month spans
+    for (let c = conceptColIdx + 1; c < maxCols; c++) {
+      const m = normalizeMonthKey(monthRow[c]);
+      if (m) {
+        lastMonth = m;
+        colMonths[c] = m;
+      } else if (lastMonth) {
+        // Only fill-forward if one of the adjacent header rows has a channel/total text in col c
+        const hasChannelText = candidateHeaderRows.some((rIdx) => {
+          if (rIdx === monthHeaderRowIdx) return false;
+          const val = normalizeText(cleanRows[rIdx]?.[c]);
+          return Boolean(detectChannelKey(val));
+        });
+        // Or if monthRow has merged empty gaps between consecutive months and channel row is above monthRow
+        const prevRowChannel = monthHeaderRowIdx > 0 ? detectChannelKey(cleanRows[monthHeaderRowIdx - 1]?.[c]) : null;
+        const nextRowChannel = monthHeaderRowIdx + 1 < cleanRows.length ? detectChannelKey(cleanRows[monthHeaderRowIdx + 1]?.[c]) : null;
+        if (hasChannelText || prevRowChannel || nextRowChannel) {
+          colMonths[c] = lastMonth;
+        } else {
+          // Check if next non-empty cell in monthRow is another month; if cells in between contain numbers in data rows, belong to lastMonth
+          const normCell = normalizeText(monthRow[c]);
+          if (!normCell && (normCell.includes('umbral') === false)) {
+            const hasNumericBelow = cleanRows
+              .slice(monthHeaderRowIdx + 1, Math.min(cleanRows.length, monthHeaderRowIdx + 10))
+              .some((dr) => parseSheetNumber(dr[c]) !== null);
+            const isRightMetaCol = candidateHeaderRows.some((rIdx) =>
+              normalizeText(cleanRows[rIdx]?.[c]).includes('umbral') ||
+              normalizeText(cleanRows[rIdx]?.[c]).includes('kpi')
+            );
+            if (hasNumericBelow && !isRightMetaCol) {
+              colMonths[c] = lastMonth;
+            }
+          }
+        }
+      }
+    }
+
+    // Assign channels per month column
+    for (let c = conceptColIdx + 1; c < maxCols; c++) {
+      const m = colMonths[c];
+      if (!m) continue;
+      let detectedChannel: keyof PeriodoData | null = null;
+      for (const rIdx of candidateHeaderRows) {
+        if (rIdx === monthHeaderRowIdx) continue;
+        detectedChannel = detectChannelKey(cleanRows[rIdx]?.[c]);
+        if (detectedChannel) break;
+      }
+      if (!detectedChannel) {
+        // Count how many columns belong to this month
+        const sameMonthCols = colMonths.filter((cm) => cm === m).length;
+        if (sameMonthCols === 1) {
+          detectedChannel = 'total';
+        } else {
+          // Infer standard 6-column order: creditoLiverpool, visaLiverpool, visaSbb, creditoSbb, minipagos, total
+          const offset = colMonths.slice(0, c + 1).filter((cm) => cm === m).length - 1;
+          const order: (keyof PeriodoData)[] = [
+            'creditoLiverpool',
+            'visaLiverpool',
+            'visaSbb',
+            'creditoSbb',
+            'minipagos',
+            'total',
+          ];
+          detectedChannel = order[offset] || 'total';
+        }
+      }
+      monthColumnMap.set(c, { month: m, channel: detectedChannel });
+    }
+
+    // Determine first data row after header rows
+    let dataStartRow = monthHeaderRowIdx + 1;
+    while (dataStartRow < cleanRows.length) {
+      const row = cleanRows[dataStartRow];
+      const conceptVal = String(row[conceptColIdx] ?? '').trim();
+      const normConcept = normalizeText(conceptVal);
+      const isSubHeader =
+        !conceptVal ||
+        normConcept === 'concepto' ||
+        normConcept === 'concepto / rubro' ||
+        normConcept.startsWith('soc ') ||
+        normConcept.includes('distribuidora') ||
+        normConcept.includes('servicios liverpool') ||
+        /^\d{6,}/.test(normConcept) ||
+        Boolean(detectChannelKey(row[conceptColIdx + 1]));
+      if (isSubHeader && dataStartRow <= monthHeaderRowIdx + 4) {
+        dataStartRow++;
+      } else {
+        break;
+      }
+    }
+
+    for (let r = dataStartRow; r < cleanRows.length; r++) {
+      const row = cleanRows[r];
+      const concepto = String(row[conceptColIdx] ?? '').trim();
+      if (!concepto) continue;
+      const normConcept = normalizeText(concepto);
+
+      // Check if this row is KPI Determinación or Umbral row below the table
+      if (normConcept.includes('determinacion') && normConcept.includes('kpi') || normConcept === 'kpi' || normConcept === 'kpi mensual') {
+        monthColumnMap.forEach(({ month, channel }, colIdx) => {
+          if (channel === 'total') {
+            const v = parseSheetNumber(row[colIdx]);
+            if (v !== null && v >= 0 && v <= 5) {
+              kpisByMonth[month] = Number(v.toFixed(1));
+            }
+          }
+        });
+        continue;
+      }
+      if (
+        normConcept.includes('umbral') ||
+        normConcept.includes('promedio a') ||
+        normConcept.includes('nota:') ||
+        normConcept.includes('observaciones')
+      ) {
+        continue;
+      }
+
+      const periods = createEmptyAllMonthsPeriods();
+      let hasAnyValue = false;
+      monthColumnMap.forEach(({ month, channel }, colIdx) => {
+        const rawCell = row[colIdx];
+        const trimmed = String(rawCell ?? '').trim();
+        if (trimmed === '-') {
+          periods[month][channel] = '-';
+          hasAnyValue = true;
+          return;
+        }
+        const num = parseSheetNumber(rawCell);
+        if (num !== null) {
+          periods[month][channel] = num;
+          hasAnyValue = true;
+        }
+      });
+
+      // Ensure total is computed if missing while channels are present
+      ALL_MONTHS_ORDER.forEach((m) => {
+        const p = periods[m];
+        if (p.total === null) {
+          const vals = [p.creditoLiverpool, p.visaLiverpool, p.visaSbb, p.creditoSbb, p.minipagos].filter(
+            (v): v is number => typeof v === 'number'
+          );
+          if (vals.length > 0) {
+            p.total = vals.reduce((a, b) => a + b, 0);
+          }
+        }
+      });
+
+      if (!hasAnyValue && normConcept.length < 3) continue;
+
+      parsedRows.push({
+        id: mapCreditoRowId(concepto, parsedRows.length),
+        concepto,
+        rowType: classifyCreditoRowType(concepto),
+        periods,
+      });
+    }
+  } else {
+    // Try Layout B: Vertical/Long Table (MES / PERIODO + CONCEPTO + channels/TOTAL)
+    let headerIdx = -1;
+    let mesCol = -1;
+    let yearCol = -1;
+    let kpiCol = -1;
+    const channelCols: Partial<Record<keyof PeriodoData, number>> = {};
+
+    for (let r = 0; r < Math.min(cleanRows.length, 15); r++) {
+      const row = cleanRows[r];
+      let mCol = -1;
+      let cCol = -1;
+      for (let c = 0; c < row.length; c++) {
+        const norm = normalizeText(row[c]);
+        if (norm === 'mes' || norm === 'periodo') mCol = c;
+        if (norm.includes('concepto') || norm.includes('rubro') || norm.includes('partida')) cCol = c;
+      }
+      if (mCol >= 0 && cCol >= 0) {
+        headerIdx = r;
+        mesCol = mCol;
+        conceptColIdx = cCol;
+        for (let c = 0; c < row.length; c++) {
+          const norm = normalizeText(row[c]);
+          if (norm === 'ano' || norm === 'year') yearCol = c;
+          if (norm === 'kpi' || norm.includes('calificacion')) kpiCol = c;
+          const ch = detectChannelKey(row[c]);
+          if (ch) channelCols[ch] = c;
+        }
+        break;
+      }
+    }
+
+    if (headerIdx >= 0) {
+      const byConcept = new Map<string, MatrizCreditoRow9Meses>();
+      for (let r = headerIdx + 1; r < cleanRows.length; r++) {
+        const row = cleanRows[r];
+        const mKey = normalizeMonthKey(row[mesCol]);
+        const concepto = String(row[conceptColIdx] ?? '').trim();
+        if (!mKey || !concepto) continue;
+        if (yearCol >= 0) {
+          const yr = String(row[yearCol] ?? '').trim();
+          if (/^\d{4}$/.test(yr)) availableYearsSet.add(yr);
+        }
+        if (kpiCol >= 0) {
+          const kv = parseSheetNumber(row[kpiCol]);
+          if (kv !== null && kv >= 0 && kv <= 5) kpisByMonth[mKey] = Number(kv.toFixed(1));
+        }
+
+        const key = normalizeText(concepto);
+        let item = byConcept.get(key);
+        if (!item) {
+          item = {
+            id: mapCreditoRowId(concepto, byConcept.size),
+            concepto,
+            rowType: classifyCreditoRowType(concepto),
+            periods: createEmptyAllMonthsPeriods(),
+          };
+          byConcept.set(key, item);
+        }
+        (['creditoLiverpool', 'visaLiverpool', 'visaSbb', 'creditoSbb', 'minipagos', 'total'] as (keyof PeriodoData)[]).forEach(
+          (ch) => {
+            const colIdx = channelCols[ch];
+            if (colIdx !== undefined) {
+              const rawCell = String(row[colIdx] ?? '').trim();
+              if (rawCell === '-') {
+                item!.periods[mKey][ch] = '-';
+              } else {
+                const n = parseSheetNumber(row[colIdx]);
+                if (n !== null) item!.periods[mKey][ch] = n;
+              }
+            }
+          }
+        );
+      }
+      parsedRows.push(...byConcept.values());
+    }
+  }
+
+  // Compute availableMonths
+  const availableMonths = ALL_MONTHS_ORDER.filter((m) =>
+    parsedRows.some((row) => {
+      const p = row.periods[m];
+      return (
+        typeof p.total === 'number' ||
+        typeof p.creditoLiverpool === 'number' ||
+        typeof p.visaLiverpool === 'number'
+      );
+    })
+  );
+
+  // Build partidasConciliacionByMonth and ensure kpisByMonth + umbralInfo have consistent fallbacks
+  const partidasRow =
+    parsedRows.find((r) => r.rowType === 'partidas_header') ||
+    parsedRows.find((r) => r.id === 'partidas-conciliacion');
+  const partidasConciliacionByMonth: Record<string, number> = {};
+  availableMonths.forEach((m) => {
+    const t = partidasRow?.periods[m]?.total;
+    if (typeof t === 'number') {
+      partidasConciliacionByMonth[m] = t;
+    }
+  });
+
+  if (promedioAcumulado === 0 && availableMonths.length > 0) {
+    const vals = availableMonths
+      .map((m) => partidasConciliacionByMonth[m])
+      .filter((v): v is number => typeof v === 'number');
+    if (vals.length > 0) {
+      promedioAcumulado = Math.abs(vals.reduce((a, b) => a + b, 0) / vals.length);
+    }
+  }
+  if (umbralDefinido === 0 && promedioAcumulado > 0) {
+    umbralDefinido = -Math.abs(promedioAcumulado * (1 + umbralPct / 100));
+  }
+
+  availableMonths.forEach((m) => {
+    if (kpisByMonth[m] === undefined) {
+      const partVal = partidasConciliacionByMonth[m];
+      if (typeof partVal === 'number' && umbralDefinido !== 0) {
+        kpisByMonth[m] = Math.abs(partVal) <= Math.abs(umbralDefinido) ? 2.0 : 1.5;
+      } else {
+        kpisByMonth[m] = 2.0;
+      }
+    }
+  });
+
+  const latestMonth = availableMonths[availableMonths.length - 1] || 'septiembre';
+  const kpiGlobal = kpisByMonth[latestMonth] ?? 2.0;
+  const availableYears = Array.from(availableYearsSet).sort();
+
+  return {
+    rows: parsedRows,
+    kpisByMonth,
+    availableMonths,
+    availableYears: availableYears.length > 0 ? availableYears : ['2026'],
+    umbralInfo: {
+      promedioAcumulado,
+      umbralPct,
+      umbralDefinido,
+      partidasConciliacionByMonth,
+    },
+    responsable,
+    area,
+    sociedad,
+    kpiGlobal,
+    sheetTitle,
+  };
+}
+
+export function parseProveedoresMatrix(matrix: unknown[][], sheetTitle: string): ProveedoresSheetData {
+  const cleanRows = (matrix || []).filter((r) => Array.isArray(r) && r.some((c) => String(c ?? '').trim() !== ''));
+  const maxCols = cleanRows.reduce((m, r) => Math.max(m, r.length), 0);
+
+  let contralor = 'EUNICE SAN ROMAN';
+  let area = 'CUENTAS POR PAGAR';
+  let explicitKpiGlobal: number | null = null;
+
+  for (let r = 0; r < Math.min(cleanRows.length, 10); r++) {
+    const row = cleanRows[r];
+    for (let c = 0; c < row.length; c++) {
+      const norm = normalizeText(row[c]);
+      const nextVal = String(row[c + 1] ?? '').trim() || String(row[c + 2] ?? '').trim();
+      if ((norm.includes('contralor') || norm.includes('responsable')) && nextVal && nextVal.length > 2) {
+        contralor = nextVal.toUpperCase();
+      } else if ((norm === 'area' || norm === 'area:') && nextVal && nextVal.length > 2) {
+        area = nextVal.toUpperCase();
+      } else if (norm.includes('kpi global') && c + 1 < row.length) {
+        const kv = parseSheetNumber(row[c + 1]) ?? parseSheetNumber(row[c + 2]);
+        if (kv !== null && kv <= 5) explicitKpiGlobal = kv;
+      }
+    }
+  }
+
+  // Locate header row(s): look for KPI + Criterio, or Liverpool / Suburbia / Promedio + quarter columns
+  let headerRowIdx = -1;
+  for (let r = 0; r < Math.min(cleanRows.length, 15); r++) {
+    const rowText = cleanRows[r].map(normalizeText).join(' | ');
+    if (
+      (rowText.includes('kpi') || rowText.includes('indicador')) &&
+      (rowText.includes('criterio') || rowText.includes('liverpool') || rowText.includes('1q') || rowText.includes('q1'))
+    ) {
+      headerRowIdx = r;
+      break;
+    }
+  }
+  if (headerRowIdx === -1) {
+    for (let r = 0; r < Math.min(cleanRows.length, 15); r++) {
+      const rowText = cleanRows[r].map(normalizeText).join(' | ');
+      if (rowText.includes('liverpool') && rowText.includes('suburbia')) {
+        headerRowIdx = r;
+        break;
+      }
+    }
+  }
+
+  let numCol = -1;
+  let kpiCol = -1;
+  let criterioCol = -1;
+
+  type GroupKey = 'liverpool' | 'suburbia' | 'kpiPromedio';
+  const colMapping = new Map<number, { group: GroupKey; quarter: string }>();
+  const detectedQuarters = new Set<string>();
+  let dataStartRow = (headerRowIdx >= 0 ? headerRowIdx : 0) + 1;
+
+  if (headerRowIdx >= 0) {
+    const rowA = cleanRows[headerRowIdx] || [];
+    const rowB = cleanRows[headerRowIdx + 1] || [];
+    const rowBHasQuarters = rowB.some((cell) => Boolean(normalizeQuarterCode(cell, 'NUM_FIRST')));
+    const groupRow = rowBHasQuarters ? rowA : (headerRowIdx > 0 ? cleanRows[headerRowIdx - 1] : rowA);
+    const quarterRow = rowBHasQuarters ? rowB : rowA;
+    if (rowBHasQuarters) dataStartRow = headerRowIdx + 2;
+
+    // Identify Num, KPI, Criterio columns
+    for (const rToCheck of [rowA, rowB]) {
+      for (let c = 0; c < rToCheck.length; c++) {
+        const norm = normalizeText(rToCheck[c]);
+        if (numCol === -1 && (norm === 'num' || norm === 'no' || norm === 'no.' || norm === '#')) numCol = c;
+        if (kpiCol === -1 && (norm === 'kpi' || norm === 'indicador')) kpiCol = c;
+        if (criterioCol === -1 && (norm.includes('criterio') || norm.includes('evaluacion'))) criterioCol = c;
+      }
+    }
+    if (kpiCol === -1) kpiCol = numCol >= 0 ? numCol + 1 : 0;
+    if (criterioCol === -1) criterioCol = kpiCol + 1;
+
+    // Fill-forward group header across columns
+    const colGroup: (GroupKey | null)[] = new Array(maxCols).fill(null);
+    let lastGroup: GroupKey | null = null;
+    for (let c = 0; c < maxCols; c++) {
+      const gNorm = normalizeText(groupRow[c]);
+      if (gNorm.includes('liverpool')) lastGroup = 'liverpool';
+      else if (gNorm.includes('suburbia')) lastGroup = 'suburbia';
+      else if (gNorm.includes('promedio') || gNorm.includes('kpi promedio')) lastGroup = 'kpiPromedio';
+
+      const qHere = normalizeQuarterCode(quarterRow[c], 'NUM_FIRST');
+      if (lastGroup && (qHere || c > Math.max(kpiCol, criterioCol))) {
+        colGroup[c] = lastGroup;
+      }
+    }
+
+    for (let c = 0; c < maxCols; c++) {
+      if (c === numCol || c === kpiCol || c === criterioCol) continue;
+      const cellA = normalizeText(rowA[c]);
+      const cellB = normalizeText(rowB[c]);
+      const q =
+        normalizeQuarterCode(quarterRow[c], 'NUM_FIRST') ||
+        normalizeQuarterCode(rowA[c], 'NUM_FIRST') ||
+        normalizeQuarterCode(rowB[c], 'NUM_FIRST');
+      if (!q) continue;
+
+      let group: GroupKey | null = colGroup[c];
+      const combined = `${cellA} ${cellB}`;
+      if (combined.includes('liverpool') || combined.includes('liv')) group = 'liverpool';
+      else if (combined.includes('suburbia') || combined.includes('sbb')) group = 'suburbia';
+      else if (combined.includes('promedio') || combined.includes('prom')) group = 'kpiPromedio';
+
+      if (group) {
+        colMapping.set(c, { group, quarter: q });
+        detectedQuarters.add(q);
+      }
+    }
+  }
+
+  const parsedRows: DynamicProveedorRow[] = [];
+  let sheetPromedioRow: DynamicProveedoresTotal | null = null;
+
+  for (let r = dataStartRow; r < cleanRows.length; r++) {
+    const row = cleanRows[r];
+    const kpiName = String(row[kpiCol] ?? '').trim();
+    const numVal = numCol >= 0 ? parseSheetNumber(row[numCol]) : null;
+    const criterio = criterioCol >= 0 ? String(row[criterioCol] ?? '').trim() : '';
+
+    const combinedLabel = normalizeText(`${numCol >= 0 ? row[numCol] : ''} ${kpiName} ${criterio}`);
+    if (!combinedLabel) continue;
+
+    // Check if this row is the Promedio / Total footer row
+    if (
+      combinedLabel.startsWith('promedio') ||
+      combinedLabel === 'total' ||
+      combinedLabel.includes('promedio general')
+    ) {
+      const tot: DynamicProveedoresTotal = {
+        liverpool: {},
+        suburbia: {},
+        kpiPromedio: {},
+      };
+      colMapping.forEach(({ group, quarter }, cIdx) => {
+        const val = parseSheetNumber(row[cIdx]);
+        tot[group][quarter] = val !== null ? Number(val.toFixed(1)) : null;
+      });
+      sheetPromedioRow = tot;
+      continue;
+    }
+
+    if (!kpiName && numVal === null) continue;
+
+    const item: DynamicProveedorRow = {
+      num: numVal !== null ? Math.round(numVal) : parsedRows.length + 1,
+      kpi: kpiName || `Indicador ${parsedRows.length + 1}`,
+      criterioEvaluacion: criterio || 'Evaluación',
+      liverpool: {},
+      suburbia: {},
+      kpiPromedio: {},
+    };
+
+    let hasAnyScore = false;
+    colMapping.forEach(({ group, quarter }, cIdx) => {
+      const val = parseSheetNumber(row[cIdx]);
+      if (val !== null) {
+        item[group][quarter] = Number(val.toFixed(1));
+        hasAnyScore = true;
+      } else {
+        item[group][quarter] = null;
+      }
+    });
+
+    if (hasAnyScore || kpiName) {
+      parsedRows.push(item);
+    }
+  }
+
+  // Filter quarters that actually have at least one non-null score
+  const activeQuarters = sortQuarters(
+    Array.from(detectedQuarters).filter((q) =>
+      parsedRows.some(
+        (r) =>
+          r.liverpool[q] !== null && r.liverpool[q] !== undefined ||
+          r.suburbia[q] !== null && r.suburbia[q] !== undefined ||
+          r.kpiPromedio[q] !== null && r.kpiPromedio[q] !== undefined
+      ) ||
+      (sheetPromedioRow &&
+        (sheetPromedioRow.liverpool[q] !== null ||
+          sheetPromedioRow.suburbia[q] !== null ||
+          sheetPromedioRow.kpiPromedio[q] !== null))
+    ),
+    'NUM_FIRST'
+  );
+
+  // Fill missing kpiPromedio per row if liverpool and suburbia exist
+  parsedRows.forEach((row) => {
+    activeQuarters.forEach((q) => {
+      if (row.kpiPromedio[q] === null || row.kpiPromedio[q] === undefined) {
+        const vals = [row.liverpool[q], row.suburbia[q]].filter(
+          (v): v is number => typeof v === 'number' && Number.isFinite(v)
+        );
+        if (vals.length > 0) {
+          row.kpiPromedio[q] = Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1));
+        }
+      }
+    });
+  });
+
+  // Build totalPromedio
+  const totalPromedio: DynamicProveedoresTotal = {
+    liverpool: {},
+    suburbia: {},
+    kpiPromedio: {},
+  };
+
+  (['liverpool', 'suburbia', 'kpiPromedio'] as GroupKey[]).forEach((group) => {
+    activeQuarters.forEach((q) => {
+      const sheetVal = sheetPromedioRow?.[group]?.[q];
+      if (typeof sheetVal === 'number' && Number.isFinite(sheetVal)) {
+        totalPromedio[group][q] = Number(sheetVal.toFixed(1));
+      } else {
+        const vals = parsedRows
+          .map((r) => r[group][q])
+          .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+        totalPromedio[group][q] =
+          vals.length > 0 ? Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1)) : null;
+      }
+    });
+  });
+
+  const latestQ = activeQuarters[activeQuarters.length - 1];
+  const promVals = activeQuarters
+    .map((q) => totalPromedio.kpiPromedio[q])
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  const kpiGlobal =
+    explicitKpiGlobal !== null
+      ? Number(explicitKpiGlobal.toFixed(1))
+      : latestQ && typeof totalPromedio.kpiPromedio[latestQ] === 'number'
+      ? Number((totalPromedio.kpiPromedio[latestQ] as number).toFixed(1))
+      : promVals.length > 0
+      ? Number((promVals.reduce((a, b) => a + b, 0) / promVals.length).toFixed(1))
+      : 0;
+
+  return {
+    rows: parsedRows,
+    totalPromedio,
+    quarters: activeQuarters,
+    kpiGlobal,
+    contralor,
+    area,
+    sheetTitle,
+  };
+}
+
+export function parseLigadoMatrix(matrix: unknown[][], sheetTitle: string): LigadoSheetData {
+  const cleanRows = (matrix || []).filter((r) => Array.isArray(r) && r.some((c) => String(c ?? '').trim() !== ''));
+
+  let headerRowIdx = -1;
+  for (let r = 0; r < Math.min(cleanRows.length, 15); r++) {
+    const rowText = cleanRows[r].map(normalizeText).join(' | ');
+    const hasSoc = rowText.includes('sociedad') || rowText.includes('razon social');
+    const hasQ = cleanRows[r].some((c) => Boolean(normalizeQuarterCode(c, 'Q_FIRST')));
+    if (hasSoc && (hasQ || rowText.includes('contralor') || rowText.includes('area'))) {
+      headerRowIdx = r;
+      break;
+    }
+  }
+  if (headerRowIdx === -1) headerRowIdx = 0;
+
+  const headerRow = cleanRows[headerRowIdx] || [];
+  let sociedadCol = -1;
+  let areaCol = -1;
+  let contralorCol = -1;
+  let kpiGlobalCol = -1;
+  const quarterCols = new Map<string, number>();
+
+  for (let c = 0; c < headerRow.length; c++) {
+    const norm = normalizeText(headerRow[c]);
+    if (!norm) continue;
+    if (sociedadCol === -1 && (norm.includes('sociedad') || norm.includes('razon social') || norm === 'empresa')) {
+      sociedadCol = c;
+    } else if (areaCol === -1 && norm.includes('area')) {
+      areaCol = c;
+    } else if (contralorCol === -1 && (norm.includes('contralor') || norm.includes('responsable'))) {
+      contralorCol = c;
+    } else if (
+      kpiGlobalCol === -1 &&
+      (norm.includes('kpi global') || norm === 'kpi' || norm === 'global' || norm === 'promedio')
+    ) {
+      kpiGlobalCol = c;
+    } else {
+      const qCode = normalizeQuarterCode(headerRow[c], 'Q_FIRST');
+      if (qCode && !quarterCols.has(qCode)) {
+        quarterCols.set(qCode, c);
+      }
+    }
+  }
+
+  if (sociedadCol === -1) sociedadCol = 0;
+
+  const rawRows: LigadoSociedadRow[] = [];
+  const populatedQuarters = new Set<string>();
+
+  for (let r = headerRowIdx + 1; r < cleanRows.length; r++) {
+    const row = cleanRows[r];
+    const sociedad = String(row[sociedadCol] ?? '').trim();
+    if (!sociedad) continue;
+    const normSoc = normalizeText(sociedad);
+    if (
+      normSoc.startsWith('promedio general') ||
+      normSoc === 'promedio' ||
+      normSoc === 'total' ||
+      normSoc.startsWith('total ')
+    ) {
+      continue;
+    }
+
+    const areaResponsable = areaCol >= 0 ? String(row[areaCol] ?? '').trim() : '';
+    const contralorResponsable = contralorCol >= 0 ? String(row[contralorCol] ?? '').trim() : '';
+
+    const quarters: Record<string, number | null> = {};
+    const numericVals: number[] = [];
+    quarterCols.forEach((colIdx, qKey) => {
+      const val = parseSheetNumber(row[colIdx]);
+      if (val !== null) {
+        const rounded = Number(val.toFixed(1));
+        quarters[qKey] = rounded;
+        numericVals.push(rounded);
+        populatedQuarters.add(qKey);
+      } else {
+        quarters[qKey] = null;
+      }
+    });
+
+    const explicitGlobal = kpiGlobalCol >= 0 ? parseSheetNumber(row[kpiGlobalCol]) : null;
+    const computedGlobal =
+      explicitGlobal !== null
+        ? Number(explicitGlobal.toFixed(1))
+        : numericVals.length > 0
+        ? Number((numericVals.reduce((a, b) => a + b, 0) / numericVals.length).toFixed(1))
+        : 0;
+
+    if (numericVals.length === 0 && explicitGlobal === null && !areaResponsable && !contralorResponsable) {
+      continue;
+    }
+
+    rawRows.push({
+      id: `ligado-${r}-${normSoc.slice(0, 24).replace(/\s+/g, '-')}`,
+      sociedad,
+      areaResponsable: areaResponsable || 'Sin Área',
+      contralorResponsable: contralorResponsable || 'Sin Contralor',
+      q1: quarters['Q1'] ?? null,
+      q2: quarters['Q2'] ?? null,
+      quarters,
+      kpiGlobal: computedGlobal,
+    });
+  }
+
+  const activeQuarters = sortQuarters(
+    populatedQuarters.size > 0 ? populatedQuarters : quarterCols.keys(),
+    'Q_FIRST'
+  );
+
+  // Normalize quarters map across all rows so every activeQuarter key exists cleanly
+  const rows = rawRows.map((row) => {
+    const normalizedQuarters: Record<string, number | null> = {};
+    activeQuarters.forEach((q) => {
+      normalizedQuarters[q] = row.quarters?.[q] ?? null;
+    });
+    return {
+      ...row,
+      quarters: normalizedQuarters,
+    };
+  });
+
+  const kpiGlobal =
+    rows.length > 0
+      ? Number((rows.reduce((acc, r) => acc + r.kpiGlobal, 0) / rows.length).toFixed(1))
+      : 0;
+
+  return {
+    rows,
+    quarters: activeQuarters,
+    kpiGlobal,
+    sheetTitle,
+  };
+}
+
+function formatMercaderiasAmount(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  const raw = String(val).trim();
+  if (!raw || raw === '-') return raw;
+  const num = parseSheetNumber(val);
+  if (num === null) return raw;
+  const absFormatted = Math.abs(Math.round(num)).toLocaleString('en-US');
+  if (num < 0) return `(${absFormatted})`;
+  return absFormatted;
+}
+
+function formatMercaderiasDif(val: unknown): string {
+  if (val === null || val === undefined) return '-';
+  const raw = String(val).trim();
+  if (!raw || raw === '-') return '-';
+  const num = parseSheetNumber(val);
+  if (num === null) return raw;
+  if (Math.abs(num) < 0.005) return '-';
+  const hasDecimals = Math.abs(num % 1) > 0.009 && Math.abs(num) < 100000;
+  const absFormatted = Math.abs(num).toLocaleString('en-US', {
+    minimumFractionDigits: hasDecimals ? 2 : 0,
+    maximumFractionDigits: hasDecimals ? 2 : 0,
+  });
+  return num < 0 ? `(${absFormatted})` : absFormatted;
+}
+
+export function parseMercaderiasMatrix(matrix: unknown[][], sheetTitle: string): MercaderiasSheetData {
+  const cleanRows = (matrix || []).filter((r) => Array.isArray(r) && r.some((c) => String(c ?? '').trim() !== ''));
+
+  let area = 'CONTROL DE INGRESOS';
+  let responsable = 'NELIDA CASTRO';
+  let sociedad = '110- Distribuidora Liverpool, SA de CV';
+  const yearsSet = new Set<string>();
+
+  for (let r = 0; r < Math.min(cleanRows.length, 15); r++) {
+    const row = cleanRows[r];
+    for (let c = 0; c < row.length; c++) {
+      const cellStr = String(row[c] ?? '').trim();
+      const norm = normalizeText(cellStr);
+      const nextVal = String(row[c + 1] ?? '').trim() || String(row[c + 2] ?? '').trim();
+      if ((norm === 'area' || norm === 'area:') && nextVal) area = nextVal.toUpperCase();
+      else if ((norm === 'responsable' || norm === 'responsable:') && nextVal) responsable = nextVal.toUpperCase();
+      else if ((norm === 'sociedad' || norm === 'sociedad:') && nextVal) sociedad = nextVal;
+      const ym = cellStr.match(/\b(202[0-9])\b/g);
+      if (ym) ym.forEach((y) => yearsSet.add(y));
+    }
+  }
+
+  // Detect column layout from any header row containing VARIACIONES / PDM / ECC / BW / CO
+  const findColsInRow = (row: unknown[]) => {
+    let varCol = -1;
+    let periodoCol = -1;
+    let anioCol = -1;
+    let pdmCol = -1;
+    let eccCol = -1;
+    let bwCol = -1;
+    let coCol = -1;
+    let difCol = -1;
+    let kpiCol = -1;
+
+    for (let c = 0; c < row.length; c++) {
+      const norm = normalizeText(row[c]);
+      if (!norm) continue;
+      if (varCol === -1 && (norm.includes('variacion') || norm.includes('concepto') || norm.includes('cruce'))) {
+        varCol = c;
+      } else if (periodoCol === -1 && (norm === 'periodo' || norm === 'trimestre' || norm === 'q')) {
+        periodoCol = c;
+      } else if (anioCol === -1 && (norm === 'ano' || norm === 'year')) {
+        anioCol = c;
+      } else if (pdmCol === -1 && (norm === 'pdm' || norm.includes('venta pdm'))) {
+        pdmCol = c;
+      } else if (eccCol === -1 && (norm === 'ecc' || norm.includes('venta ecc'))) {
+        eccCol = c;
+      } else if (bwCol === -1 && (norm === 'bw' || norm.includes('venta bw'))) {
+        bwCol = c;
+      } else if (coCol === -1 && (norm === 'co' || norm.includes('venta co'))) {
+        coCol = c;
+      } else if (difCol === -1 && (norm.includes('diferencia') || norm === 'dif')) {
+        difCol = c;
+      } else if (kpiCol === -1 && norm === 'kpi') {
+        kpiCol = c;
+      }
+    }
+    if (varCol >= 0 && (pdmCol >= 0 || eccCol >= 0 || bwCol >= 0 || coCol >= 0)) {
+      return { varCol, periodoCol, anioCol, pdmCol, eccCol, bwCol, coCol, difCol, kpiCol };
+    }
+    return null;
+  };
+
+  let activeCols: ReturnType<typeof findColsInRow> = null;
+  let currentPeriodo: string = 'Q1';
+  const blocksMap = new Map<string, { rows: VariacionSistemaRow[]; totales?: VariacionPeriodoBlock['totales'] }>();
+
+  const ensureBlock = (p: string) => {
+    if (!blocksMap.has(p)) {
+      blocksMap.set(p, { rows: [] });
+    }
+    return blocksMap.get(p)!;
+  };
+
+  for (let r = 0; r < cleanRows.length; r++) {
+    const row = cleanRows[r];
+    const detected = findColsInRow(row);
+    if (detected) {
+      activeCols = detected;
+      // Check if header row or previous row specifies a Quarter title
+      const rowJoin = row.map(normalizeText).join(' ');
+      if (rowJoin.includes('todos') || rowJoin.includes('consolidado') || rowJoin.includes('acumulado')) {
+        currentPeriodo = 'todos';
+      } else {
+        const qInRow = row.map((c) => normalizeQuarterCode(c, 'Q_FIRST')).find(Boolean);
+        if (qInRow) currentPeriodo = qInRow;
+      }
+      continue;
+    }
+
+    // Check section banner row (e.g. "Primer Trimestre (Q1)", "Q2", "3 TRIMESTRE", "TODOS")
+    const nonEmptyCells = row.map((c) => String(c ?? '').trim()).filter(Boolean);
+    if (nonEmptyCells.length <= 2) {
+      const joined = normalizeText(nonEmptyCells.join(' '));
+      if (joined.includes('todos los periodos') || joined.includes('consolidado') || joined === 'todos') {
+        currentPeriodo = 'todos';
+        continue;
+      }
+      const qBanner = normalizeQuarterCode(joined, 'Q_FIRST');
+      if (qBanner && !joined.includes('con')) {
+        currentPeriodo = qBanner;
+        continue;
+      }
+    }
+
+    if (!activeCols) continue;
+
+    const varVal = String(row[activeCols.varCol] ?? '').trim();
+    if (!varVal) continue;
+    const normVar = normalizeText(varVal);
+
+    if (activeCols.anioCol >= 0) {
+      const yr = String(row[activeCols.anioCol] ?? '').trim();
+      if (/^\d{4}$/.test(yr)) yearsSet.add(yr);
+    }
+
+    let rowPeriodo = currentPeriodo;
+    if (activeCols.periodoCol >= 0) {
+      const rawP = String(row[activeCols.periodoCol] ?? '').trim();
+      const normP = normalizeText(rawP);
+      if (normP.includes('todos') || normP.includes('acumulado') || normP.includes('consolidado')) {
+        rowPeriodo = 'todos';
+      } else {
+        const qCell = normalizeQuarterCode(rawP, 'Q_FIRST');
+        if (qCell) rowPeriodo = qCell;
+      }
+    }
+
+    const pdmRaw = activeCols.pdmCol >= 0 ? row[activeCols.pdmCol] : '';
+    const eccRaw = activeCols.eccCol >= 0 ? row[activeCols.eccCol] : '';
+    const bwRaw = activeCols.bwCol >= 0 ? row[activeCols.bwCol] : '';
+    const coRaw = activeCols.coCol >= 0 ? row[activeCols.coCol] : '';
+    const difRaw = activeCols.difCol >= 0 ? row[activeCols.difCol] : '';
+    const kpiNum = activeCols.kpiCol >= 0 ? (parseSheetNumber(row[activeCols.kpiCol]) ?? 3.0) : 3.0;
+
+    if (normVar === 'totales' || normVar === 'total') {
+      const blk = ensureBlock(rowPeriodo);
+      blk.totales = {
+        periodo: rowPeriodo.toUpperCase(),
+        variacion: 'TOTALES',
+        ventaPdm: formatMercaderiasAmount(pdmRaw) || '0',
+        ventaEcc: formatMercaderiasAmount(eccRaw) || '0',
+        ventaBw: formatMercaderiasAmount(bwRaw) || '0',
+        ventaCo: formatMercaderiasAmount(coRaw) || '0',
+        difVentas: formatMercaderiasDif(difRaw),
+        kpi: Number(kpiNum.toFixed(1)),
+      };
+      continue;
+    }
+
+    const difNum = parseSheetNumber(difRaw);
+    const hasBw = Boolean(String(bwRaw ?? '').trim());
+    const bwIsRed = hasBw && kpiNum < 2.5 && (difNum !== null && Math.abs(difNum) > 1000);
+
+    const blk = ensureBlock(rowPeriodo);
+    blk.rows.push({
+      id: `${rowPeriodo.toLowerCase()}-${blk.rows.length}-${normVar.replace(/\s+/g, '-')}`,
+      periodo: rowPeriodo.toUpperCase(),
+      variacion: varVal,
+      ventaPdm: formatMercaderiasAmount(pdmRaw),
+      ventaEcc: formatMercaderiasAmount(eccRaw),
+      ventaBw: formatMercaderiasAmount(bwRaw),
+      ventaCo: formatMercaderiasAmount(coRaw),
+      difVentas: formatMercaderiasDif(difRaw),
+      kpi: Number(kpiNum.toFixed(1)),
+      bwIsRed,
+    });
+  }
+
+  const quarterNames: Record<string, string> = {
+    Q1: 'Primer Trimestre (Q1)',
+    Q2: 'Segundo Trimestre (Q2)',
+    Q3: 'Tercer Trimestre (Q3)',
+    Q4: 'Cuarto Trimestre (Q4)',
+  };
+
+  const qKeys = sortQuarters(
+    Array.from(blocksMap.keys()).filter((k) => k !== 'todos' && blocksMap.get(k)!.rows.length > 0),
+    'Q_FIRST'
+  );
+
+  const blocks: VariacionPeriodoBlock[] = qKeys.map((q) => {
+    const entry = blocksMap.get(q)!;
+    const sumNum = (selector: (r: VariacionSistemaRow) => string) => {
+      const total = entry.rows.reduce((acc, r) => acc + (parseSheetNumber(selector(r)) ?? 0), 0);
+      return formatMercaderiasAmount(total) || '0';
+    };
+    const difSum = entry.rows.reduce((acc, r) => acc + (parseSheetNumber(r.difVentas) ?? 0), 0);
+    const avgKpi =
+      entry.rows.length > 0
+        ? Number((entry.rows.reduce((a, b) => a + b.kpi, 0) / entry.rows.length).toFixed(1))
+        : 0;
+
+    return {
+      periodo: q,
+      nombre: quarterNames[q] || `Periodo ${q}`,
+      rows: entry.rows,
+      totales: entry.totales || {
+        variacion: 'TOTALES',
+        ventaPdm: sumNum((r) => r.ventaPdm),
+        ventaEcc: sumNum((r) => r.ventaEcc),
+        ventaBw: sumNum((r) => r.ventaBw),
+        ventaCo: sumNum((r) => r.ventaCo),
+        difVentas: formatMercaderiasDif(difSum),
+        kpi: avgKpi,
+      },
+    };
+  });
+
+  // Build or reuse consolidated 'todos' block
+  let todosBlock: VariacionPeriodoBlock;
+  const explicitTodos = blocksMap.get('todos');
+  if (explicitTodos && explicitTodos.rows.length > 0) {
+    const avgKpi =
+      explicitTodos.rows.length > 0
+        ? Number((explicitTodos.rows.reduce((a, b) => a + b.kpi, 0) / explicitTodos.rows.length).toFixed(1))
+        : 0;
+    todosBlock = {
+      periodo: 'todos',
+      nombre: `Todos los Periodos (${qKeys.join(' + ')} Consolidado)`,
+      rows: explicitTodos.rows,
+      totales: explicitTodos.totales || {
+        periodo: 'TODOS',
+        variacion: 'TOTALES',
+        ventaPdm: '0',
+        ventaEcc: '0',
+        ventaBw: '0',
+        ventaCo: '0',
+        difVentas: '-',
+        kpi: avgKpi,
+      },
+    };
+  } else {
+    // Consolidate dynamically across all Q blocks by variacion label
+    const byVar = new Map<
+      string,
+      {
+        variacion: string;
+        pdm: number;
+        hasPdm: boolean;
+        ecc: number;
+        hasEcc: boolean;
+        bw: number;
+        hasBw: boolean;
+        co: number;
+        hasCo: boolean;
+        dif: number;
+        hasDif: boolean;
+        kpis: number[];
+        bwIsRed: boolean;
+      }
+    >();
+
+    blocks.forEach((b) => {
+      b.rows.forEach((row) => {
+        const key = normalizeText(row.variacion);
+        let acc = byVar.get(key);
+        if (!acc) {
+          acc = {
+            variacion: row.variacion,
+            pdm: 0,
+            hasPdm: false,
+            ecc: 0,
+            hasEcc: false,
+            bw: 0,
+            hasBw: false,
+            co: 0,
+            hasCo: false,
+            dif: 0,
+            hasDif: false,
+            kpis: [],
+            bwIsRed: false,
+          };
+          byVar.set(key, acc);
+        }
+        const vPdm = parseSheetNumber(row.ventaPdm);
+        if (vPdm !== null) {
+          acc.pdm += vPdm;
+          acc.hasPdm = true;
+        }
+        const vEcc = parseSheetNumber(row.ventaEcc);
+        if (vEcc !== null) {
+          acc.ecc += vEcc;
+          acc.hasEcc = true;
+        }
+        const vBw = parseSheetNumber(row.ventaBw);
+        if (vBw !== null) {
+          acc.bw += vBw;
+          acc.hasBw = true;
+        }
+        const vCo = parseSheetNumber(row.ventaCo);
+        if (vCo !== null) {
+          acc.co += vCo;
+          acc.hasCo = true;
+        }
+        const vDif = parseSheetNumber(row.difVentas);
+        if (vDif !== null) {
+          acc.dif += vDif;
+          acc.hasDif = true;
+        }
+        acc.kpis.push(row.kpi);
+        if (row.bwIsRed) acc.bwIsRed = true;
+      });
+    });
+
+    const todosRows: VariacionSistemaRow[] = Array.from(byVar.values()).map((acc, idx) => {
+      const kpiAvg =
+        acc.kpis.length > 0
+          ? Number((acc.kpis.reduce((a, b) => a + b, 0) / acc.kpis.length).toFixed(1))
+          : 3.0;
+      return {
+        id: `todos-${idx}-${normalizeText(acc.variacion).replace(/\s+/g, '-')}`,
+        periodo: 'TODOS',
+        variacion: acc.variacion,
+        ventaPdm: acc.hasPdm ? formatMercaderiasAmount(acc.pdm) : '',
+        ventaEcc: acc.hasEcc ? formatMercaderiasAmount(acc.ecc) : '',
+        ventaBw: acc.hasBw ? formatMercaderiasAmount(acc.bw) : '',
+        ventaCo: acc.hasCo ? formatMercaderiasAmount(acc.co) : '',
+        difVentas: acc.hasDif ? formatMercaderiasDif(acc.dif) : '-',
+        kpi: kpiAvg,
+        bwIsRed: acc.bwIsRed,
+      };
+    });
+
+    const totPdm = blocks.reduce((a, b) => a + (parseSheetNumber(b.totales.ventaPdm) ?? 0), 0);
+    const totEcc = blocks.reduce((a, b) => a + (parseSheetNumber(b.totales.ventaEcc) ?? 0), 0);
+    const totBw = blocks.reduce((a, b) => a + (parseSheetNumber(b.totales.ventaBw) ?? 0), 0);
+    const totCo = blocks.reduce((a, b) => a + (parseSheetNumber(b.totales.ventaCo) ?? 0), 0);
+    const totDif = blocks.reduce((a, b) => a + (parseSheetNumber(b.totales.difVentas) ?? 0), 0);
+    const totKpi =
+      blocks.length > 0
+        ? Number((blocks.reduce((a, b) => a + b.totales.kpi, 0) / blocks.length).toFixed(1))
+        : 0;
+
+    todosBlock = {
+      periodo: 'todos',
+      nombre: `Todos los Periodos (${qKeys.join(' + ')} Consolidado)`,
+      rows: todosRows,
+      totales: {
+        periodo: 'TODOS',
+        variacion: 'TOTALES',
+        ventaPdm: formatMercaderiasAmount(totPdm) || '0',
+        ventaEcc: formatMercaderiasAmount(totEcc) || '0',
+        ventaBw: formatMercaderiasAmount(totBw) || '0',
+        ventaCo: formatMercaderiasAmount(totCo) || '0',
+        difVentas: formatMercaderiasDif(totDif),
+        kpi: totKpi,
+      },
+    };
+  }
+
+  const quartersKpi: Record<string, number> = {};
+  blocks.forEach((b) => {
+    quartersKpi[b.periodo] = b.totales.kpi;
+  });
+
+  const kpiGlobal = todosBlock.totales.kpi;
+  const years = Array.from(yearsSet).sort();
+
+  return {
+    metadata: {
+      area,
+      responsable,
+      sociedad,
+      kpiGlobal,
+      quartersKpi,
+    },
+    blocks,
+    todosBlock,
+    years: years.length > 0 ? years : ['2026'],
+    sheetTitle,
+  };
+}
+
+function findMatchingTab(tabs: InspectedSheetTab[], target: 'CREDITO' | 'PROVEEDORES' | 'LIGADO' | 'MERCADERIAS'): InspectedSheetTab | null {
+  const targetNorm = normalizeText(target);
+  const exact = tabs.find((t) => normalizeText(t.title) === targetNorm);
+  if (exact) return exact;
+
+  const starts = tabs.find((t) => normalizeText(t.title).startsWith(targetNorm));
+  if (starts) return starts;
+
+  const includes = tabs.find((t) => normalizeText(t.title).includes(targetNorm));
+  if (includes) return includes;
+
+  if (target === 'CREDITO') {
+    return tabs.find((t) => normalizeText(t.title).includes('cartera')) || null;
+  }
+  return null;
+}
+
+async function handleAuthOrHttpError(res: Response, hasToken: boolean): Promise<never> {
+  const errJson = await res.json().catch(() => null);
+  const details = errJson?.details || errJson?.error || `HTTP ${res.status}`;
+  const authStatus = errJson?.authStatus;
+  if (!hasToken && (res.status === 401 || res.status === 403 || authStatus === 401 || authStatus === 403)) {
+    throw new OperativosSheetsAuthRequiredError(
+      'Inicia sesión una sola vez con tu cuenta de Google corporativa para cargar los tableros desde Google Sheets.',
+      'missing_auth'
+    );
+  }
+  if (res.status === 401 || authStatus === 401 || (hasToken && String(details).includes('HTTP 401'))) {
+    throw new OperativosSheetsAuthRequiredError(
+      'Tu sesión de Google expiró. Reconectando con tu cuenta corporativa...',
+      'token_expired'
+    );
+  }
+  if ((res.status === 403 || authStatus === 403) && !String(details).includes('exportSizeLimitExceeded')) {
+    throw new OperativosSheetsAuthRequiredError(
+      `No se pudo acceder a la hoja de Google Sheets (${details}).`,
+      'permission_denied'
+    );
+  }
+  throw new Error(`No se pudo descargar Google Sheets (${details}).`);
+}
+
+let inFlightSync: Promise<OperativosSheetsBundle> | null = null;
+let inFlightToken: string | undefined;
+
+export async function syncOperativosFromGoogleSheets(accessToken?: string): Promise<OperativosSheetsBundle> {
+  const normalizedToken = accessToken?.trim() || '';
+  if (inFlightSync && inFlightToken === normalizedToken) {
+    return inFlightSync;
+  }
+
+  inFlightToken = normalizedToken;
+  const run = (async (): Promise<OperativosSheetsBundle> => {
+    const headers: Record<string, string> = {};
+    if (normalizedToken) {
+      headers.Authorization = `Bearer ${normalizedToken}`;
+    }
+
+    const inspectRes = await fetch(
+      `/api/sheets/inspect?fileId=${encodeURIComponent(OPERATIVOS_FILE_ID)}`,
+      { headers }
+    );
+    if (!inspectRes.ok) {
+      await handleAuthOrHttpError(inspectRes, Boolean(normalizedToken));
+    }
+
+    const inspectData = await inspectRes.json();
+    const warnings: string[] = [];
+
+    let sheetMatrices: Record<string, unknown[][]> = {};
+    let resolvedTitles: Partial<Record<'CREDITO' | 'PROVEEDORES' | 'LIGADO' | 'MERCADERIAS', string>> = {};
+
+    if (inspectData.kind === 'binary') {
+      const dlRes = await fetch(
+        `/api/drive/download?fileId=${encodeURIComponent(OPERATIVOS_FILE_ID)}`,
+        { headers }
+      );
+      if (!dlRes.ok) {
+        await handleAuthOrHttpError(dlRes, Boolean(normalizedToken));
+      }
+      const buffer = await dlRes.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const tabs: InspectedSheetTab[] = workbook.SheetNames.map((name, idx) => ({
+        sheetId: idx,
+        title: name,
+      }));
+      (['CREDITO', 'PROVEEDORES', 'LIGADO', 'MERCADERIAS'] as const).forEach((key) => {
+        const match = findMatchingTab(tabs, key);
+        if (match) {
+          resolvedTitles[key] = match.title;
+          const ws = workbook.Sheets[match.title];
+          sheetMatrices[key] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' }) as unknown[][];
+        } else {
+          warnings.push(`No se encontró la hoja "${key}" en el archivo.`);
+        }
+      });
+    } else {
+      const tabs = (inspectData.tabs || []) as InspectedSheetTab[];
+      const targetKeys = ['CREDITO', 'PROVEEDORES', 'LIGADO', 'MERCADERIAS'] as const;
+      await Promise.all(
+        targetKeys.map(async (key) => {
+          const match = findMatchingTab(tabs, key);
+          if (!match) {
+            warnings.push(`No se encontró la hoja "${key}" en Google Sheets.`);
+            return;
+          }
+          resolvedTitles[key] = match.title;
+          const tabRes = await fetch(
+            `/api/sheets/tab-values?fileId=${encodeURIComponent(OPERATIVOS_FILE_ID)}&sheetTitle=${encodeURIComponent(match.title)}&sheetId=${encodeURIComponent(String(match.sheetId))}`,
+            { headers }
+          );
+          if (!tabRes.ok) {
+            warnings.push(`Error leyendo hoja "${match.title}" (${tabRes.status}).`);
+            return;
+          }
+          const tabJson = await tabRes.json();
+          sheetMatrices[key] = Array.isArray(tabJson.values) ? tabJson.values : [];
+        })
+      );
+    }
+
+    const credito = sheetMatrices.CREDITO
+      ? parseCreditoMatrix(sheetMatrices.CREDITO, resolvedTitles.CREDITO || 'CREDITO')
+      : null;
+    const proveedores = sheetMatrices.PROVEEDORES
+      ? parseProveedoresMatrix(sheetMatrices.PROVEEDORES, resolvedTitles.PROVEEDORES || 'PROVEEDORES')
+      : null;
+    const ligado = sheetMatrices.LIGADO
+      ? parseLigadoMatrix(sheetMatrices.LIGADO, resolvedTitles.LIGADO || 'LIGADO')
+      : null;
+    const mercaderias = sheetMatrices.MERCADERIAS
+      ? parseMercaderiasMatrix(sheetMatrices.MERCADERIAS, resolvedTitles.MERCADERIAS || 'MERCADERIAS')
+      : null;
+
+    return {
+      credito,
+      proveedores,
+      ligado,
+      mercaderias,
+      syncedAt: new Date().toISOString(),
+      warnings,
+    };
+  })();
+
+  inFlightSync = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightSync === run) {
+      inFlightSync = null;
+      inFlightToken = undefined;
+    }
+  }
+}

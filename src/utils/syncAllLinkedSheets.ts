@@ -5,7 +5,15 @@ import {
 import { syncAsociadosFromGoogleSheets } from '../kpi-individuales/asociados-app/utils/googleSheetsSync';
 import { syncInterempresasFromGoogleSheets } from '../kpi-individuales/interempresas-app/utils/googleSheetsSync';
 import { syncImssFromGoogleSheets } from '../kpi-individuales/imss-app/utils/googleSheetsSync';
-import { saveCachedAsociados, saveCachedInterempresas, saveCachedImss } from './linkedSheetsCache';
+import { syncCuentasMayorFromGoogleSheets } from '../kpi-individuales/cuentas-mayor-app/utils/googleSheetsSync';
+import { syncOperativosFromGoogleSheets } from '../kpi-individuales/utils/rubrosSheetsSync';
+import {
+  saveCachedAsociados,
+  saveCachedCuentasMayor,
+  saveCachedImss,
+  saveCachedInterempresas,
+  saveCachedOperativosBundle,
+} from './linkedSheetsCache';
 
 export interface LinkedSyncBatchSummary {
   ivaOk: boolean;
@@ -13,6 +21,11 @@ export interface LinkedSyncBatchSummary {
   imssOk: boolean;
   interempresasOk: boolean;
   asociadosOk: boolean;
+  cuentasMayorOk: boolean;
+  creditoOk: boolean;
+  proveedoresOk: boolean;
+  ligadoOk: boolean;
+  mercaderiasOk: boolean;
   succeededCount: number;
   failedCount: number;
   errors: string[];
@@ -22,7 +35,7 @@ let inFlightBatchPromise: Promise<LinkedSyncBatchSummary> | null = null;
 let inFlightToken: string | undefined;
 
 /**
- * Synchronizes all linked sub-board Google Sheets in parallel (4. IVA, 5. ISR, 6. IMSS, 8. Interempresas, 9. Asociados)
+ * Synchronizes all linked sub-board Google Sheets in parallel
  * so every board is immediately ready before the user navigates into KPI's individuales.
  */
 export async function syncAllSubBoardsFromGoogleSheets(
@@ -63,9 +76,31 @@ export async function syncAllSubBoardsFromGoogleSheets(
         await saveCachedAsociados(res.records, res.sheetName);
         return res;
       })(),
+      (async () => {
+        const res = await syncCuentasMayorFromGoogleSheets(tok);
+        await saveCachedCuentasMayor(res.rawRecords, res.sheetName, {
+          activeMapping: res.activeMapping,
+          sheetsData: res.sheetsData,
+          sheetNames: res.sheetNames,
+        });
+        return res;
+      })(),
+      (async () => {
+        const bundle = await syncOperativosFromGoogleSheets(tok);
+        await saveCachedOperativosBundle(bundle);
+        return bundle;
+      })(),
     ]);
 
-    const labels = ['4. IVA', '5. ISR', '6. IMSS, SAR e Infonavit', '8. Interempresas', '9. Asociados'];
+    const labels = [
+      '4. IVA',
+      '5. ISR',
+      '6. IMSS, SAR e Infonavit',
+      '8. Interempresas',
+      '9. Asociados',
+      '10. Cuentas de Mayor',
+      '1/3/11/12. Crédito, Proveedores, Ligado y Mercaderías',
+    ];
     const errors: string[] = [];
     results.forEach((r, idx) => {
       if (r.status === 'rejected') {
@@ -79,7 +114,29 @@ export async function syncAllSubBoardsFromGoogleSheets(
     const imssOk = results[2].status === 'fulfilled';
     const interempresasOk = results[3].status === 'fulfilled';
     const asociadosOk = results[4].status === 'fulfilled';
-    const succeededCount = [ivaOk, isrOk, imssOk, interempresasOk, asociadosOk].filter(Boolean).length;
+    const cuentasMayorOk = results[5].status === 'fulfilled';
+    const opResult = results[6].status === 'fulfilled' ? results[6].value : null;
+    const creditoOk = Boolean(opResult?.credito);
+    const proveedoresOk = Boolean(opResult?.proveedores);
+    const ligadoOk = Boolean(opResult?.ligado);
+    const mercaderiasOk = Boolean(opResult?.mercaderias);
+    if (opResult?.warnings?.length) {
+      errors.push(...opResult.warnings);
+    }
+
+    const flags = [
+      ivaOk,
+      isrOk,
+      imssOk,
+      interempresasOk,
+      asociadosOk,
+      cuentasMayorOk,
+      creditoOk,
+      proveedoresOk,
+      ligadoOk,
+      mercaderiasOk,
+    ];
+    const succeededCount = flags.filter(Boolean).length;
 
     return {
       ivaOk,
@@ -87,8 +144,13 @@ export async function syncAllSubBoardsFromGoogleSheets(
       imssOk,
       interempresasOk,
       asociadosOk,
+      cuentasMayorOk,
+      creditoOk,
+      proveedoresOk,
+      ligadoOk,
+      mercaderiasOk,
       succeededCount,
-      failedCount: 5 - succeededCount,
+      failedCount: flags.length - succeededCount,
       errors,
     };
   })();

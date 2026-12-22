@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowUp,
   CheckCircle2,
@@ -6,14 +6,17 @@ import {
   Building2,
   ExternalLink,
   Link2,
-  Edit3,
+  LogIn,
+  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
 import { PROVEEDORES_KPIS_DATA, PROVEEDORES_TOTAL_PROMEDIO } from '../data/proveedoresData';
+import type { DynamicProveedorRow, DynamicProveedoresTotal } from '../utils/rubrosSheetsSync';
 import { getKpiSemaforo } from '../utils/kpiFormatters';
 import { PdfExportButton } from './PdfExportButton';
 import { exportProveedoresPdf } from '../utils/exportProveedoresPdf';
+import { useOperativosSheets } from '../hooks/useOperativosSheets';
 
 interface ProveedoresReportProps {
   className?: string;
@@ -26,8 +29,16 @@ const STORAGE_KEY_DRIVE_PROVEEDORES = 'proveedores_kpi_drive_url';
 export const ProveedoresReport: React.FC<ProveedoresReportProps> = ({
   className = '',
   rubroNumero = 4,
-  totalRubros = 12,
 }) => {
+  const {
+    proveedores,
+    isSyncing,
+    needsAuth,
+    syncError,
+    refreshFromSheets,
+    connectGoogleAndSync,
+  } = useOperativosSheets(true);
+
   const [driveUrl, setDriveUrl] = useState<string>(() => {
     try {
       return localStorage.getItem(STORAGE_KEY_DRIVE_PROVEEDORES) || '';
@@ -44,7 +55,6 @@ export const ProveedoresReport: React.FC<ProveedoresReportProps> = ({
     if (driveUrl && (driveUrl.startsWith('http://') || driveUrl.startsWith('https://'))) {
       window.open(driveUrl, '_blank', 'noopener,noreferrer');
     } else {
-      // Si no hay liga configurada, abrir modal directamente para ingresarla
       handleOpenConfigModal();
     }
   };
@@ -100,16 +110,62 @@ export const ProveedoresReport: React.FC<ProveedoresReportProps> = ({
     }
   };
 
-  const kpiGlobal = 2.6;
+  const activeQuarters = useMemo(
+    () => (proveedores?.quarters?.length ? proveedores.quarters : ['1Q', '2Q', '3Q']),
+    [proveedores]
+  );
+
+  const activeRows: DynamicProveedorRow[] = useMemo(() => {
+    if (proveedores?.rows?.length) {
+      return proveedores.rows;
+    }
+    return PROVEEDORES_KPIS_DATA.map((r) => ({
+      num: r.num,
+      kpi: r.kpi,
+      criterioEvaluacion: r.criterioEvaluacion,
+      liverpool: { '1Q': r.liverpool1Q, '2Q': r.liverpool2Q, '3Q': r.liverpool3Q },
+      suburbia: { '1Q': r.suburbia1Q, '2Q': r.suburbia2Q, '3Q': r.suburbia3Q },
+      kpiPromedio: { '1Q': r.kpiPromedio1Q, '2Q': r.kpiPromedio2Q, '3Q': r.kpiPromedio3Q },
+    }));
+  }, [proveedores]);
+
+  const activeTotalPromedio: DynamicProveedoresTotal = useMemo(() => {
+    if (proveedores?.totalPromedio) {
+      return proveedores.totalPromedio;
+    }
+    return {
+      liverpool: {
+        '1Q': PROVEEDORES_TOTAL_PROMEDIO.liverpool1Q,
+        '2Q': PROVEEDORES_TOTAL_PROMEDIO.liverpool2Q,
+        '3Q': PROVEEDORES_TOTAL_PROMEDIO.liverpool3Q,
+      },
+      suburbia: {
+        '1Q': PROVEEDORES_TOTAL_PROMEDIO.suburbia1Q,
+        '2Q': PROVEEDORES_TOTAL_PROMEDIO.suburbia2Q,
+        '3Q': PROVEEDORES_TOTAL_PROMEDIO.suburbia3Q,
+      },
+      kpiPromedio: {
+        '1Q': PROVEEDORES_TOTAL_PROMEDIO.kpiPromedio1Q,
+        '2Q': PROVEEDORES_TOTAL_PROMEDIO.kpiPromedio2Q,
+        '3Q': PROVEEDORES_TOTAL_PROMEDIO.kpiPromedio3Q,
+      },
+    };
+  }, [proveedores]);
+
+  const kpiGlobal = proveedores?.kpiGlobal ?? 2.6;
+  const contralorName = proveedores?.contralor || 'EUNICE SAN ROMAN';
+  const areaName = proveedores?.area || 'CUENTAS POR PAGAR';
+  const periodoStr = `Acumulado (${activeQuarters.join(', ')})`;
 
   const handleExportPdf = () => {
     exportProveedoresPdf({
-      rows: PROVEEDORES_KPIS_DATA,
-      totalPromedio: PROVEEDORES_TOTAL_PROMEDIO,
+      rows: activeRows,
+      totalPromedio: activeTotalPromedio,
+      quarters: activeQuarters,
       kpiGlobal,
-      contralor: 'EUNICE SAN ROMAN',
-      area: 'CUENTAS POR PAGAR',
-      periodo: 'Acumulado 2024 (1Q, 2Q, 3Q)',
+      contralor: contralorName,
+      area: areaName,
+      periodo: periodoStr,
       filename: 'Liverpool_KPI_Proveedores_Desglose_Criterio_Sociedad',
     });
   };
@@ -133,6 +189,29 @@ export const ProveedoresReport: React.FC<ProveedoresReportProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-end md:self-center">
+          {needsAuth ? (
+            <button
+              type="button"
+              onClick={() => void connectGoogleAndSync()}
+              disabled={isSyncing}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-300 transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-60"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              Conectar Google Sheets
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void refreshFromSheets()}
+              disabled={isSyncing}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-white/15 hover:bg-white/25 text-white border border-white/30 transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-60"
+              title="Actualizar Proveedores desde Google Sheets (hoja PROVEEDORES)"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              {isSyncing ? 'Sincronizando...' : 'Actualizar Sheets'}
+            </button>
+          )}
+
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-amber-500 text-white border border-amber-400 shadow-2xs">
             <AlertTriangle className="w-3.5 h-3.5 text-white" />
             EN SEGUIMIENTO (KPI {kpiGlobal.toFixed(1)})
@@ -142,7 +221,7 @@ export const ProveedoresReport: React.FC<ProveedoresReportProps> = ({
             elementId="rubro-proveedores"
             title="KPI PROVEEDORES"
             kpiSubtitle={`En Seguimiento • KPI ${kpiGlobal.toFixed(1)}`}
-            periodo="Acumulado 2024"
+            periodo={periodoStr}
             filename="Liverpool_KPI_Proveedores_Direccion"
             onExport={handleExportPdf}
           />
@@ -159,6 +238,12 @@ export const ProveedoresReport: React.FC<ProveedoresReportProps> = ({
         </div>
       </div>
 
+      {syncError && !proveedores && (
+        <div className="mx-6 mt-5 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
+          {syncError}
+        </div>
+      )}
+
       {/* KPI Cards de Resumen */}
       <div className="p-5 sm:p-6 bg-pink-50/40 border-b border-pink-100 grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl">
         {/* KPI Global */}
@@ -167,7 +252,7 @@ export const ProveedoresReport: React.FC<ProveedoresReportProps> = ({
           <div className="flex items-baseline gap-2 mt-1">
             <span className="text-2xl font-black text-[#D4006E]">{kpiGlobal.toFixed(1)}</span>
             <span className="text-xs font-bold text-emerald-800 flex items-center">
-              <ArrowUp className="w-3 h-3" /> +{(kpiGlobal - 2.0).toFixed(1)}
+              <ArrowUp className="w-3 h-3" /> {(kpiGlobal - 2.0) >= 0 ? `+${(kpiGlobal - 2.0).toFixed(1)}` : (kpiGlobal - 2.0).toFixed(1)}
             </span>
           </div>
           <p className="text-[11px] text-slate-700 mt-0.5">Meta: 3.0</p>
@@ -178,10 +263,10 @@ export const ProveedoresReport: React.FC<ProveedoresReportProps> = ({
           <p className="text-xs font-bold text-slate-700 uppercase tracking-wider">CONTRALOR RESPONSABLE</p>
           <div className="mt-1">
             <span className="text-sm font-black text-slate-900 block tracking-tight">
-              EUNICE SAN ROMAN
+              {contralorName}
             </span>
           </div>
-          <p className="text-[11px] text-slate-700 mt-0.5">CUENTAS POR PAGAR</p>
+          <p className="text-[11px] text-slate-700 mt-0.5">{areaName}</p>
         </div>
       </div>
 
@@ -240,7 +325,7 @@ export const ProveedoresReport: React.FC<ProveedoresReportProps> = ({
               </span>
             )}
             <span className="text-xs font-bold text-slate-700">
-              {PROVEEDORES_KPIS_DATA.length} Indicadores Evaluados
+              {activeRows.length} Indicadores Evaluados
             </span>
           </div>
         </div>
@@ -262,49 +347,43 @@ export const ProveedoresReport: React.FC<ProveedoresReportProps> = ({
                 <th scope="col" rowSpan={2} className="py-2.5 px-4 border-r border-[#661144] bg-[#8A185B] min-w-[180px]">
                   Criterio Evaluación
                 </th>
-                <th scope="col" colSpan={3} className="py-1.5 px-3 text-center border-r border-[#661144] bg-[#8A185B]">
+                <th scope="col" colSpan={activeQuarters.length} className="py-1.5 px-3 text-center border-r border-[#661144] bg-[#8A185B]">
                   LIVERPOOL
                 </th>
-                <th scope="col" colSpan={3} className="py-1.5 px-3 text-center border-r border-[#661144] bg-[#8A185B]">
+                <th scope="col" colSpan={activeQuarters.length} className="py-1.5 px-3 text-center border-r border-[#661144] bg-[#8A185B]">
                   SUBURBIA
                 </th>
-                <th scope="col" colSpan={3} className="py-1.5 px-3 text-center bg-[#8A185B]">
+                <th scope="col" colSpan={activeQuarters.length} className="py-1.5 px-3 text-center bg-[#8A185B]">
                   KPI Promedio
                 </th>
               </tr>
               {/* Nivel 2 del Encabezado */}
               <tr className="bg-[#7D1A56] text-white font-black text-xs uppercase tracking-wider border-b-2 border-[#E86C1D]">
-                <th scope="col" className="py-1.5 px-3 text-center border-r border-[#661144] w-14 bg-[#7D1A56]">
-                  1Q
-                </th>
-                <th scope="col" className="py-1.5 px-3 text-center border-r border-[#661144] w-14 bg-[#7D1A56]">
-                  2Q
-                </th>
-                <th scope="col" className="py-1.5 px-3 text-center border-r border-[#661144] w-14 bg-[#7D1A56]">
-                  3Q
-                </th>
-                <th scope="col" className="py-1.5 px-3 text-center border-r border-[#661144] w-14 bg-[#7D1A56]">
-                  1Q
-                </th>
-                <th scope="col" className="py-1.5 px-3 text-center border-r border-[#661144] w-14 bg-[#7D1A56]">
-                  2Q
-                </th>
-                <th scope="col" className="py-1.5 px-3 text-center border-r border-[#661144] w-14 bg-[#7D1A56]">
-                  3Q
-                </th>
-                <th scope="col" className="py-1.5 px-3 text-center border-r border-[#661144] w-14 bg-[#7D1A56]">
-                  1Q
-                </th>
-                <th scope="col" className="py-1.5 px-3 text-center border-r border-[#661144] w-14 bg-[#7D1A56]">
-                  2Q
-                </th>
-                <th scope="col" className="py-1.5 px-3 text-center w-14 bg-[#7D1A56]">
-                  3Q
-                </th>
+                {activeQuarters.map((q) => (
+                  <th key={`th-liv-${q}`} scope="col" className="py-1.5 px-3 text-center border-r border-[#661144] w-14 bg-[#7D1A56]">
+                    {q}
+                  </th>
+                ))}
+                {activeQuarters.map((q) => (
+                  <th key={`th-sub-${q}`} scope="col" className="py-1.5 px-3 text-center border-r border-[#661144] w-14 bg-[#7D1A56]">
+                    {q}
+                  </th>
+                ))}
+                {activeQuarters.map((q, qIdx) => (
+                  <th
+                    key={`th-prom-${q}`}
+                    scope="col"
+                    className={`py-1.5 px-3 text-center w-14 bg-[#7D1A56] ${
+                      qIdx < activeQuarters.length - 1 ? 'border-r border-[#661144]' : ''
+                    }`}
+                  >
+                    {q}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody className="bg-white">
-              {PROVEEDORES_KPIS_DATA.map((row) => (
+              {activeRows.map((row) => (
                 <tr key={row.num} className="group hover:bg-pink-50/60 transition-colors">
                   <td className="py-2.5 px-3 text-center font-bold text-slate-900 border-r border-b border-slate-200 sticky left-0 z-20 bg-white group-hover:bg-pink-50 shadow-[1px_0_0_0_#e2e8f0]">
                     {row.num}
@@ -316,65 +395,55 @@ export const ProveedoresReport: React.FC<ProveedoresReportProps> = ({
                     {row.criterioEvaluacion}
                   </td>
                   {/* LIVERPOOL */}
-                  <td className="py-2 px-3 text-center border-r border-b border-slate-100">
-                    {row.liverpool1Q !== null ? (
-                      <span className={`inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded font-mono font-bold text-xs tabular-nums ${getKpiSemaforo(row.liverpool1Q).bg} ${getKpiSemaforo(row.liverpool1Q).text}`}>
-                        {getKpiSemaforo(row.liverpool1Q).formatted}
-                      </span>
-                    ) : (
-                      <span className="text-slate-300">-</span>
-                    )}
-                  </td>
-                  <td className="py-2 px-3 text-center border-r border-b border-slate-100">
-                    <span className={`inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded font-mono font-bold text-xs tabular-nums ${getKpiSemaforo(row.liverpool2Q).bg} ${getKpiSemaforo(row.liverpool2Q).text}`}>
-                      {getKpiSemaforo(row.liverpool2Q).formatted}
-                    </span>
-                  </td>
-                  <td className="py-2 px-3 text-center border-r border-b border-slate-100">
-                    <span className={`inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded font-mono font-bold text-xs tabular-nums ${getKpiSemaforo(row.liverpool3Q).bg} ${getKpiSemaforo(row.liverpool3Q).text}`}>
-                      {getKpiSemaforo(row.liverpool3Q).formatted}
-                    </span>
-                  </td>
+                  {activeQuarters.map((q) => {
+                    const val = row.liverpool[q];
+                    return (
+                      <td key={`liv-${row.num}-${q}`} className="py-2 px-3 text-center border-r border-b border-slate-100">
+                        {val !== null && val !== undefined ? (
+                          <span className={`inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded font-mono font-bold text-xs tabular-nums ${getKpiSemaforo(val).bg} ${getKpiSemaforo(val).text}`}>
+                            {getKpiSemaforo(val).formatted}
+                          </span>
+                        ) : (
+                          <span className="text-slate-300">-</span>
+                        )}
+                      </td>
+                    );
+                  })}
                   {/* SUBURBIA */}
-                  <td className="py-2 px-3 text-center border-r border-b border-slate-100">
-                    {row.suburbia1Q !== null ? (
-                      <span className={`inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded font-mono font-bold text-xs tabular-nums ${getKpiSemaforo(row.suburbia1Q).bg} ${getKpiSemaforo(row.suburbia1Q).text}`}>
-                        {getKpiSemaforo(row.suburbia1Q).formatted}
-                      </span>
-                    ) : (
-                      <span className="text-slate-300">-</span>
-                    )}
-                  </td>
-                  <td className="py-2 px-3 text-center border-r border-b border-slate-100">
-                    <span className={`inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded font-mono font-bold text-xs tabular-nums ${getKpiSemaforo(row.suburbia2Q).bg} ${getKpiSemaforo(row.suburbia2Q).text}`}>
-                      {getKpiSemaforo(row.suburbia2Q).formatted}
-                    </span>
-                  </td>
-                  <td className="py-2 px-3 text-center border-r border-b border-slate-100">
-                    <span className={`inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded font-mono font-bold text-xs tabular-nums ${getKpiSemaforo(row.suburbia3Q).bg} ${getKpiSemaforo(row.suburbia3Q).text}`}>
-                      {getKpiSemaforo(row.suburbia3Q).formatted}
-                    </span>
-                  </td>
+                  {activeQuarters.map((q) => {
+                    const val = row.suburbia[q];
+                    return (
+                      <td key={`sub-${row.num}-${q}`} className="py-2 px-3 text-center border-r border-b border-slate-100">
+                        {val !== null && val !== undefined ? (
+                          <span className={`inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded font-mono font-bold text-xs tabular-nums ${getKpiSemaforo(val).bg} ${getKpiSemaforo(val).text}`}>
+                            {getKpiSemaforo(val).formatted}
+                          </span>
+                        ) : (
+                          <span className="text-slate-300">-</span>
+                        )}
+                      </td>
+                    );
+                  })}
                   {/* KPI PROMEDIO */}
-                  <td className="py-2 px-3 text-center border-r border-b border-slate-100">
-                    {row.kpiPromedio1Q !== null ? (
-                      <span className={`inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded font-mono font-black text-xs tabular-nums ${getKpiSemaforo(row.kpiPromedio1Q).bg} ${getKpiSemaforo(row.kpiPromedio1Q).text}`}>
-                        {getKpiSemaforo(row.kpiPromedio1Q).formatted}
-                      </span>
-                    ) : (
-                      <span className="text-slate-300">-</span>
-                    )}
-                  </td>
-                  <td className="py-2 px-3 text-center border-r border-b border-slate-100">
-                    <span className={`inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded font-mono font-black text-xs tabular-nums ${getKpiSemaforo(row.kpiPromedio2Q).bg} ${getKpiSemaforo(row.kpiPromedio2Q).text}`}>
-                      {getKpiSemaforo(row.kpiPromedio2Q).formatted}
-                    </span>
-                  </td>
-                  <td className="py-2 px-3 text-center border-b border-slate-100">
-                    <span className={`inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded font-mono font-black text-xs tabular-nums ${getKpiSemaforo(row.kpiPromedio3Q).bg} ${getKpiSemaforo(row.kpiPromedio3Q).text}`}>
-                      {getKpiSemaforo(row.kpiPromedio3Q).formatted}
-                    </span>
-                  </td>
+                  {activeQuarters.map((q, qIdx) => {
+                    const val = row.kpiPromedio[q];
+                    return (
+                      <td
+                        key={`prom-${row.num}-${q}`}
+                        className={`py-2 px-3 text-center border-b border-slate-100 ${
+                          qIdx < activeQuarters.length - 1 ? 'border-r' : ''
+                        }`}
+                      >
+                        {val !== null && val !== undefined ? (
+                          <span className={`inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded font-mono font-black text-xs tabular-nums ${getKpiSemaforo(val).bg} ${getKpiSemaforo(val).text}`}>
+                            {getKpiSemaforo(val).formatted}
+                          </span>
+                        ) : (
+                          <span className="text-slate-300">-</span>
+                        )}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -385,53 +454,43 @@ export const ProveedoresReport: React.FC<ProveedoresReportProps> = ({
                   Promedio
                 </td>
                 {/* LIVERPOOL */}
-                <td className="py-2.5 px-3 text-center border-r border-white/20 bg-[#8A185B]">
-                  <span className="font-mono font-bold text-white text-xs sm:text-sm">
-                    {PROVEEDORES_TOTAL_PROMEDIO.liverpool1Q.toFixed(1)}
-                  </span>
-                </td>
-                <td className="py-2.5 px-3 text-center border-r border-white/20 bg-[#8A185B]">
-                  <span className="font-mono font-bold text-white text-xs sm:text-sm">
-                    {PROVEEDORES_TOTAL_PROMEDIO.liverpool2Q.toFixed(1)}
-                  </span>
-                </td>
-                <td className="py-2.5 px-3 text-center border-r border-white/20 bg-[#8A185B]">
-                  <span className="font-mono font-bold text-white text-xs sm:text-sm">
-                    {PROVEEDORES_TOTAL_PROMEDIO.liverpool3Q.toFixed(1)}
-                  </span>
-                </td>
+                {activeQuarters.map((q) => {
+                  const val = activeTotalPromedio.liverpool[q];
+                  return (
+                    <td key={`tot-liv-${q}`} className="py-2.5 px-3 text-center border-r border-white/20 bg-[#8A185B]">
+                      <span className="font-mono font-bold text-white text-xs sm:text-sm">
+                        {typeof val === 'number' ? val.toFixed(1) : '-'}
+                      </span>
+                    </td>
+                  );
+                })}
                 {/* SUBURBIA */}
-                <td className="py-2.5 px-3 text-center border-r border-white/20 bg-[#8A185B]">
-                  <span className="font-mono font-bold text-white text-xs sm:text-sm">
-                    {PROVEEDORES_TOTAL_PROMEDIO.suburbia1Q.toFixed(1)}
-                  </span>
-                </td>
-                <td className="py-2.5 px-3 text-center border-r border-white/20 bg-[#8A185B]">
-                  <span className="font-mono font-bold text-white text-xs sm:text-sm">
-                    {PROVEEDORES_TOTAL_PROMEDIO.suburbia2Q.toFixed(1)}
-                  </span>
-                </td>
-                <td className="py-2.5 px-3 text-center border-r border-white/20 bg-[#8A185B]">
-                  <span className="font-mono font-bold text-white text-xs sm:text-sm">
-                    {PROVEEDORES_TOTAL_PROMEDIO.suburbia3Q.toFixed(1)}
-                  </span>
-                </td>
+                {activeQuarters.map((q) => {
+                  const val = activeTotalPromedio.suburbia[q];
+                  return (
+                    <td key={`tot-sub-${q}`} className="py-2.5 px-3 text-center border-r border-white/20 bg-[#8A185B]">
+                      <span className="font-mono font-bold text-white text-xs sm:text-sm">
+                        {typeof val === 'number' ? val.toFixed(1) : '-'}
+                      </span>
+                    </td>
+                  );
+                })}
                 {/* KPI PROMEDIO */}
-                <td className="py-2.5 px-3 text-center border-r border-white/20 bg-[#8A185B]">
-                  <span className="font-mono font-bold text-white text-xs sm:text-sm">
-                    {PROVEEDORES_TOTAL_PROMEDIO.kpiPromedio1Q.toFixed(1)}
-                  </span>
-                </td>
-                <td className="py-2.5 px-3 text-center border-r border-white/20 bg-[#8A185B]">
-                  <span className="font-mono font-bold text-white text-xs sm:text-sm">
-                    {PROVEEDORES_TOTAL_PROMEDIO.kpiPromedio2Q.toFixed(1)}
-                  </span>
-                </td>
-                <td className="py-2.5 px-3 text-center bg-[#8A185B]">
-                  <span className="font-mono font-bold text-white text-xs sm:text-sm">
-                    {PROVEEDORES_TOTAL_PROMEDIO.kpiPromedio3Q.toFixed(1)}
-                  </span>
-                </td>
+                {activeQuarters.map((q, qIdx) => {
+                  const val = activeTotalPromedio.kpiPromedio[q];
+                  return (
+                    <td
+                      key={`tot-prom-${q}`}
+                      className={`py-2.5 px-3 text-center bg-[#8A185B] ${
+                        qIdx < activeQuarters.length - 1 ? 'border-r border-white/20' : ''
+                      }`}
+                    >
+                      <span className="font-mono font-bold text-white text-xs sm:text-sm">
+                        {typeof val === 'number' ? val.toFixed(1) : '-'}
+                      </span>
+                    </td>
+                  );
+                })}
               </tr>
             </tfoot>
           </table>

@@ -3,8 +3,9 @@ export interface LigadoSociedadRow {
   sociedad: string;
   areaResponsable: string;
   contralorResponsable: string;
-  q1: number;
-  q2: number;
+  q1?: number | null;
+  q2?: number | null;
+  quarters?: Record<string, number | null>;
   kpiGlobal: number;
 }
 
