@@ -176,10 +176,10 @@ function normalizeQuarterCode(raw: unknown, style: 'Q_FIRST' | 'NUM_FIRST' = 'Q_
   if (!n) return null;
 
   const qMatch =
-    n.match(/\bQ\s*([1-8])\b/) ||
-    n.match(/\b([1-8])\s*Q\b/) ||
-    n.match(/\b([1-8])\s*(?:ER|DO|TO)?\s*TRIMESTRE\b/) ||
-    n.match(/\bTRIMESTRE\s*([1-8])\b/);
+    n.match(/(?:^|[^A-Z0-9])Q[\s._-]*([1-8])(?:$|[^0-9])/) ||
+    n.match(/(?:^|[^A-Z0-9])([1-8])[\s._-]*Q(?:$|[^A-Z0-9])/) ||
+    n.match(/(?:^|[^A-Z0-9])([1-8])\s*(?:ER|DO|TO)?\s*TRIMESTRE(?:$|[^A-Z0-9])/) ||
+    n.match(/(?:^|[^A-Z0-9])TRIMESTRE[\s._-]*([1-8])(?:$|[^0-9])/);
 
   let num: string | null = qMatch ? qMatch[1] : null;
   if (!num) {
@@ -989,42 +989,177 @@ export function parseProveedoresMatrix(matrix: unknown[][], sheetTitle: string):
   };
 }
 
+function parsePeriodoQuarterCell(raw: unknown): string | null {
+  const q = normalizeQuarterCode(raw, 'Q_FIRST');
+  if (q) return q;
+  const norm = normalizeText(raw);
+  if (/^[1-8](?:\.0+)?$/.test(norm)) {
+    return `Q${norm[0]}`;
+  }
+  return null;
+}
+
 export function parseLigadoMatrix(matrix: unknown[][], sheetTitle: string): LigadoSheetData {
   const cleanRows = (matrix || []).filter((r) => Array.isArray(r) && r.some((c) => String(c ?? '').trim() !== ''));
 
-  let headerRowIdx = -1;
+  let headerRowIdx = 0;
+  let bestHeaderScore = -1;
   for (let r = 0; r < Math.min(cleanRows.length, 15); r++) {
-    const rowText = cleanRows[r].map(normalizeText).join(' | ');
-    const hasSoc = rowText.includes('sociedad') || rowText.includes('razon social');
-    const hasQ = cleanRows[r].some((c) => Boolean(normalizeQuarterCode(c, 'Q_FIRST')));
-    if (hasSoc && (hasQ || rowText.includes('contralor') || rowText.includes('area'))) {
-      headerRowIdx = r;
-      break;
+    const cells = cleanRows[r];
+    const nonEmptyCells = cells.filter((c) => String(c ?? '').trim() !== '');
+    if (nonEmptyCells.length < 2) continue;
+    const normCells = cells.map(normalizeText);
+    const rowText = normCells.join(' | ');
+    const hasExactSoc = normCells.some((c) => c === 'sociedad' || c === 'sociedad:');
+    const hasSoc =
+      hasExactSoc ||
+      rowText.includes('sociedad') ||
+      rowText.includes('razon social') ||
+      rowText.includes('empresa') ||
+      rowText.includes('compania');
+    const hasQ = cells.some((c) => Boolean(normalizeQuarterCode(c, 'Q_FIRST')));
+    const hasMeta =
+      normCells.some((c) => c === 'periodo' || c === 'trimestre' || c === 'contralor' || c === 'area' || c === 'kpi') ||
+      rowText.includes('contralor') ||
+      rowText.includes('area') ||
+      rowText.includes('periodo') ||
+      rowText.includes('trimestre') ||
+      rowText.includes('kpi');
+
+    if (hasSoc && (hasQ || hasMeta)) {
+      let score = nonEmptyCells.length;
+      if (hasExactSoc) score += 20;
+      if (normCells.some((c) => c === 'periodo' || c === 'trimestre')) score += 10;
+      if (normCells.some((c) => c === 'kpi' || c === 'kpi global')) score += 5;
+      if (hasQ) score += 5;
+      if (score > bestHeaderScore) {
+        bestHeaderScore = score;
+        headerRowIdx = r;
+      }
     }
   }
-  if (headerRowIdx === -1) headerRowIdx = 0;
 
   const headerRow = cleanRows[headerRowIdx] || [];
   let sociedadCol = -1;
   let areaCol = -1;
   let contralorCol = -1;
+  let periodoCol = -1;
+  let kpiCol = -1;
   let kpiGlobalCol = -1;
   const quarterCols = new Map<string, number>();
 
+  const normHeaders = headerRow.map((h) => normalizeText(h));
+
+  // Priority pass for SOCIEDAD: exact 'sociedad' > 'razon social'/'empresa' > non-ID partial > any partial
+  sociedadCol = normHeaders.findIndex((norm) => norm === 'sociedad' || norm === 'sociedad:');
+  if (sociedadCol === -1) {
+    sociedadCol = normHeaders.findIndex(
+      (norm) =>
+        norm === 'razon social' ||
+        norm === 'nombre sociedad' ||
+        norm === 'nombre de la sociedad' ||
+        norm === 'empresa'
+    );
+  }
+  if (sociedadCol === -1) {
+    sociedadCol = normHeaders.findIndex(
+      (norm) =>
+        (norm.includes('sociedad') || norm.includes('razon social') || norm.includes('compania')) &&
+        !norm.includes('id') &&
+        !norm.includes('clave') &&
+        !norm.includes('cve') &&
+        !norm.includes('codigo') &&
+        !norm.startsWith('no') &&
+        !norm.includes('num') &&
+        !norm.includes('tipo')
+    );
+  }
+  if (sociedadCol === -1) {
+    sociedadCol = normHeaders.findIndex(
+      (norm) =>
+        norm.includes('sociedad') || norm.includes('razon social') || norm === 'empresa' || norm.includes('compania')
+    );
+  }
+
+  // Priority pass for AREA and CONTRALOR
+  areaCol = normHeaders.findIndex((norm, idx) => idx !== sociedadCol && (norm === 'area' || norm === 'area responsable'));
+  if (areaCol === -1) {
+    areaCol = normHeaders.findIndex((norm, idx) => idx !== sociedadCol && norm.includes('area'));
+  }
+
+  contralorCol = normHeaders.findIndex(
+    (norm, idx) =>
+      idx !== sociedadCol &&
+      idx !== areaCol &&
+      (norm === 'contralor' || norm === 'contralor responsable')
+  );
+  if (contralorCol === -1) {
+    contralorCol = normHeaders.findIndex(
+      (norm, idx) =>
+        idx !== sociedadCol &&
+        idx !== areaCol &&
+        !norm.includes('area') &&
+        (norm.includes('contralor') || norm.includes('responsable'))
+    );
+  }
+
+  // Priority pass for PERIODO
+  periodoCol = normHeaders.findIndex(
+    (norm, idx) =>
+      idx !== sociedadCol &&
+      idx !== areaCol &&
+      idx !== contralorCol &&
+      (norm === 'periodo' || norm === 'trimestre' || norm === 'quarter' || norm === 'q')
+  );
+  if (periodoCol === -1) {
+    periodoCol = normHeaders.findIndex(
+      (norm, idx) =>
+        idx !== sociedadCol &&
+        idx !== areaCol &&
+        idx !== contralorCol &&
+        (norm === 'no q' ||
+          norm === 'num q' ||
+          norm.includes('periodo') ||
+          norm.includes('trimestre') ||
+          norm.includes('numero de q'))
+    );
+  }
+
   for (let c = 0; c < headerRow.length; c++) {
-    const norm = normalizeText(headerRow[c]);
+    if (c === sociedadCol || c === areaCol || c === contralorCol || c === periodoCol) continue;
+    const norm = normHeaders[c];
     if (!norm) continue;
-    if (sociedadCol === -1 && (norm.includes('sociedad') || norm.includes('razon social') || norm === 'empresa')) {
-      sociedadCol = c;
-    } else if (areaCol === -1 && norm.includes('area')) {
-      areaCol = c;
-    } else if (contralorCol === -1 && (norm.includes('contralor') || norm.includes('responsable'))) {
-      contralorCol = c;
-    } else if (
+    if (
       kpiGlobalCol === -1 &&
-      (norm.includes('kpi global') || norm === 'kpi' || norm === 'global' || norm === 'promedio')
+      (norm.includes('kpi global') || norm === 'global' || norm.includes('kpi promedio'))
     ) {
       kpiGlobalCol = c;
+    } else if (
+      kpiCol === -1 &&
+      (norm === 'kpi' ||
+        norm === 'promedio' ||
+        norm === 'calificacion' ||
+        norm === 'calif' ||
+        norm === 'puntaje' ||
+        norm === 'puntuacion' ||
+        norm === 'puntos' ||
+        norm === 'resultado' ||
+        norm === 'valor' ||
+        norm === 'score' ||
+        norm === 'nota' ||
+        norm === 'evaluacion' ||
+        norm === 'cumplimiento' ||
+        norm === 'desempeno' ||
+        norm === 'indice' ||
+        norm === 'porcentaje' ||
+        (norm.includes('kpi') && !norm.includes('global')) ||
+        norm.includes('calificacion') ||
+        norm.includes('puntaje') ||
+        norm.includes('puntuacion') ||
+        norm.includes('cumplimiento') ||
+        norm.includes('desempeno'))
+    ) {
+      kpiCol = c;
     } else {
       const qCode = normalizeQuarterCode(headerRow[c], 'Q_FIRST');
       if (qCode && !quarterCols.has(qCode)) {
@@ -1035,62 +1170,233 @@ export function parseLigadoMatrix(matrix: unknown[][], sheetTitle: string): Liga
 
   if (sociedadCol === -1) sociedadCol = 0;
 
+  // Fallback for 2-row merged wide headers ONLY when no PERIODO column exists and sociedad cell below is blank
+  if (periodoCol === -1 && quarterCols.size === 0 && headerRowIdx + 1 < cleanRows.length) {
+    const subHeaderRow = cleanRows[headerRowIdx + 1] || [];
+    const subSocBlank = String(subHeaderRow[sociedadCol] ?? '').trim() === '';
+    if (subSocBlank) {
+      for (let c = 0; c < subHeaderRow.length; c++) {
+        const qCode = normalizeQuarterCode(subHeaderRow[c], 'Q_FIRST');
+        if (qCode && !quarterCols.has(qCode)) {
+          quarterCols.set(qCode, c);
+        }
+      }
+      if (quarterCols.size > 0) {
+        headerRowIdx = headerRowIdx + 1;
+      }
+    }
+  }
+
   const rawRows: LigadoSociedadRow[] = [];
   const populatedQuarters = new Set<string>();
 
-  for (let r = headerRowIdx + 1; r < cleanRows.length; r++) {
-    const row = cleanRows[r];
-    const sociedad = String(row[sociedadCol] ?? '').trim();
-    if (!sociedad) continue;
-    const normSoc = normalizeText(sociedad);
-    if (
-      normSoc.startsWith('promedio general') ||
-      normSoc === 'promedio' ||
-      normSoc === 'total' ||
-      normSoc.startsWith('total ')
-    ) {
-      continue;
-    }
+  if (periodoCol >= 0 && quarterCols.size === 0) {
+    // Long / row-per-period layout: Sociedad | Area | Contralor | Periodo (Q1, Q2, Q3...) | KPI
+    let effectiveKpiCol = kpiCol >= 0 ? kpiCol : kpiGlobalCol;
 
-    const areaResponsable = areaCol >= 0 ? String(row[areaCol] ?? '').trim() : '';
-    const contralorResponsable = contralorCol >= 0 ? String(row[contralorCol] ?? '').trim() : '';
-
-    const quarters: Record<string, number | null> = {};
-    const numericVals: number[] = [];
-    quarterCols.forEach((colIdx, qKey) => {
-      const val = parseSheetNumber(row[colIdx]);
-      if (val !== null) {
-        const rounded = Number(val.toFixed(1));
-        quarters[qKey] = rounded;
-        numericVals.push(rounded);
-        populatedQuarters.add(qKey);
-      } else {
-        quarters[qKey] = null;
+    if (effectiveKpiCol === -1) {
+      // Auto-detect numeric KPI column from data rows
+      const maxCols = cleanRows.reduce((m, r) => Math.max(m, r.length), 0);
+      let bestCol = -1;
+      let bestScore = 0;
+      for (let c = 0; c < maxCols; c++) {
+        if (c === sociedadCol || c === areaCol || c === contralorCol || c === periodoCol) continue;
+        const hdr = normalizeText(headerRow[c]);
+        if (
+          hdr === 'ano' ||
+          hdr === 'anio' ||
+          hdr === 'year' ||
+          hdr === 'mes' ||
+          hdr === 'fecha' ||
+          hdr === 'id' ||
+          hdr === 'no' ||
+          hdr === 'num' ||
+          hdr.startsWith('no.') ||
+          hdr.startsWith('no ') ||
+          hdr.includes('clave') ||
+          hdr.includes('codigo') ||
+          hdr.includes('rfc') ||
+          hdr.includes('comentario') ||
+          hdr.includes('observacion') ||
+          hdr.includes('estatus')
+        ) {
+          continue;
+        }
+        let numHits = 0;
+        let kpiScaleHits = 0;
+        for (let r = headerRowIdx + 1; r < Math.min(cleanRows.length, headerRowIdx + 30); r++) {
+          const v = parseSheetNumber(cleanRows[r][c]);
+          if (v !== null) {
+            numHits++;
+            if (v >= 0 && v <= 5) kpiScaleHits++;
+          }
+        }
+        const score = numHits + kpiScaleHits * 2;
+        if (score > bestScore && numHits > 0) {
+          bestScore = score;
+          bestCol = c;
+        }
       }
-    });
-
-    const explicitGlobal = kpiGlobalCol >= 0 ? parseSheetNumber(row[kpiGlobalCol]) : null;
-    const computedGlobal =
-      explicitGlobal !== null
-        ? Number(explicitGlobal.toFixed(1))
-        : numericVals.length > 0
-        ? Number((numericVals.reduce((a, b) => a + b, 0) / numericVals.length).toFixed(1))
-        : 0;
-
-    if (numericVals.length === 0 && explicitGlobal === null && !areaResponsable && !contralorResponsable) {
-      continue;
+      effectiveKpiCol = bestCol;
     }
 
-    rawRows.push({
-      id: `ligado-${r}-${normSoc.slice(0, 24).replace(/\s+/g, '-')}`,
-      sociedad,
-      areaResponsable: areaResponsable || 'Sin Área',
-      contralorResponsable: contralorResponsable || 'Sin Contralor',
-      q1: quarters['Q1'] ?? null,
-      q2: quarters['Q2'] ?? null,
-      quarters,
-      kpiGlobal: computedGlobal,
+    interface GroupedSociedadEntry {
+      sociedad: string;
+      areaResponsable: string;
+      contralorResponsable: string;
+      quarterScores: Record<string, number[]>;
+      explicitGlobal: number | null;
+      firstRowIdx: number;
+    }
+
+    const grouped = new Map<string, GroupedSociedadEntry>();
+    const seenQuarters = new Set<string>();
+
+    for (let r = headerRowIdx + 1; r < cleanRows.length; r++) {
+      const row = cleanRows[r];
+      const sociedad = String(row[sociedadCol] ?? '').trim();
+      if (!sociedad) continue;
+      const normSoc = normalizeText(sociedad);
+      if (
+        normSoc.startsWith('promedio general') ||
+        normSoc === 'promedio' ||
+        normSoc === 'total' ||
+        normSoc.startsWith('total ')
+      ) {
+        continue;
+      }
+
+      const areaResponsable = areaCol >= 0 ? String(row[areaCol] ?? '').trim() : '';
+      const contralorResponsable = contralorCol >= 0 ? String(row[contralorCol] ?? '').trim() : '';
+      const qKey = parsePeriodoQuarterCell(row[periodoCol]);
+      const scoreVal = effectiveKpiCol >= 0 ? parseSheetNumber(row[effectiveKpiCol]) : null;
+      const explicitGlobal =
+        kpiGlobalCol >= 0 && kpiGlobalCol !== effectiveKpiCol
+          ? parseSheetNumber(row[kpiGlobalCol])
+          : null;
+
+      if (!qKey && scoreVal === null && !areaResponsable && !contralorResponsable) {
+        continue;
+      }
+
+      let entry = grouped.get(normSoc);
+      if (!entry) {
+        entry = {
+          sociedad,
+          areaResponsable,
+          contralorResponsable,
+          quarterScores: {},
+          explicitGlobal: null,
+          firstRowIdx: r,
+        };
+        grouped.set(normSoc, entry);
+      } else {
+        if (!entry.areaResponsable && areaResponsable) entry.areaResponsable = areaResponsable;
+        if (!entry.contralorResponsable && contralorResponsable) entry.contralorResponsable = contralorResponsable;
+      }
+
+      if (qKey) {
+        seenQuarters.add(qKey);
+        if (scoreVal !== null) {
+          if (!entry.quarterScores[qKey]) entry.quarterScores[qKey] = [];
+          entry.quarterScores[qKey].push(scoreVal);
+          populatedQuarters.add(qKey);
+        }
+      }
+      if (explicitGlobal !== null) {
+        entry.explicitGlobal = Number(explicitGlobal.toFixed(1));
+      }
+    }
+
+    if (populatedQuarters.size === 0 && seenQuarters.size > 0) {
+      seenQuarters.forEach((q) => populatedQuarters.add(q));
+    }
+
+    grouped.forEach((entry, normSoc) => {
+      const quarters: Record<string, number | null> = {};
+      const numericVals: number[] = [];
+      Object.entries(entry.quarterScores).forEach(([qKey, scores]) => {
+        if (scores.length > 0) {
+          const avg = Number((scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1));
+          quarters[qKey] = avg;
+          numericVals.push(avg);
+        }
+      });
+
+      const computedGlobal =
+        entry.explicitGlobal !== null
+          ? entry.explicitGlobal
+          : numericVals.length > 0
+          ? Number((numericVals.reduce((a, b) => a + b, 0) / numericVals.length).toFixed(1))
+          : 0;
+
+      rawRows.push({
+        id: `ligado-${entry.firstRowIdx}-${normSoc.slice(0, 24).replace(/\s+/g, '-')}`,
+        sociedad: entry.sociedad,
+        areaResponsable: entry.areaResponsable || 'Sin Área',
+        contralorResponsable: entry.contralorResponsable || 'Sin Contralor',
+        q1: quarters['Q1'] ?? null,
+        q2: quarters['Q2'] ?? null,
+        quarters,
+        kpiGlobal: computedGlobal,
+      });
     });
+  } else {
+    // Wide layout: Q1, Q2, Q3... as separate columns
+    for (let r = headerRowIdx + 1; r < cleanRows.length; r++) {
+      const row = cleanRows[r];
+      const sociedad = String(row[sociedadCol] ?? '').trim();
+      if (!sociedad) continue;
+      const normSoc = normalizeText(sociedad);
+      if (
+        normSoc.startsWith('promedio general') ||
+        normSoc === 'promedio' ||
+        normSoc === 'total' ||
+        normSoc.startsWith('total ')
+      ) {
+        continue;
+      }
+
+      const areaResponsable = areaCol >= 0 ? String(row[areaCol] ?? '').trim() : '';
+      const contralorResponsable = contralorCol >= 0 ? String(row[contralorCol] ?? '').trim() : '';
+
+      const quarters: Record<string, number | null> = {};
+      const numericVals: number[] = [];
+      quarterCols.forEach((colIdx, qKey) => {
+        const val = parseSheetNumber(row[colIdx]);
+        if (val !== null) {
+          const rounded = Number(val.toFixed(1));
+          quarters[qKey] = rounded;
+          numericVals.push(rounded);
+          populatedQuarters.add(qKey);
+        } else {
+          quarters[qKey] = null;
+        }
+      });
+
+      const explicitGlobal = kpiGlobalCol >= 0 ? parseSheetNumber(row[kpiGlobalCol]) : null;
+      const computedGlobal =
+        explicitGlobal !== null
+          ? Number(explicitGlobal.toFixed(1))
+          : numericVals.length > 0
+          ? Number((numericVals.reduce((a, b) => a + b, 0) / numericVals.length).toFixed(1))
+          : 0;
+
+      if (numericVals.length === 0 && explicitGlobal === null && !areaResponsable && !contralorResponsable) {
+        continue;
+      }
+
+      rawRows.push({
+        id: `ligado-${r}-${normSoc.slice(0, 24).replace(/\s+/g, '-')}`,
+        sociedad,
+        areaResponsable: areaResponsable || 'Sin Área',
+        contralorResponsable: contralorResponsable || 'Sin Contralor',
+        q1: quarters['Q1'] ?? null,
+        q2: quarters['Q2'] ?? null,
+        quarters,
+        kpiGlobal: computedGlobal,
+      });
+    }
   }
 
   const activeQuarters = sortQuarters(
@@ -1582,8 +1888,8 @@ export async function syncOperativosFromGoogleSheets(accessToken?: string): Prom
     }
 
     const inspectRes = await fetch(
-      `/api/sheets/inspect?fileId=${encodeURIComponent(OPERATIVOS_FILE_ID)}`,
-      { headers }
+      `/api/sheets/inspect?fileId=${encodeURIComponent(OPERATIVOS_FILE_ID)}&_t=${Date.now()}`,
+      { headers, cache: 'no-store' }
     );
     if (!inspectRes.ok) {
       await handleAuthOrHttpError(inspectRes, Boolean(normalizedToken));
@@ -1592,13 +1898,13 @@ export async function syncOperativosFromGoogleSheets(accessToken?: string): Prom
     const inspectData = await inspectRes.json();
     const warnings: string[] = [];
 
-    let sheetMatrices: Record<string, unknown[][]> = {};
-    let resolvedTitles: Partial<Record<'CREDITO' | 'PROVEEDORES' | 'LIGADO' | 'MERCADERIAS', string>> = {};
+    const sheetMatrices: Record<string, unknown[][]> = {};
+    const resolvedTitles: Partial<Record<'CREDITO' | 'PROVEEDORES' | 'LIGADO' | 'MERCADERIAS', string>> = {};
 
     if (inspectData.kind === 'binary') {
       const dlRes = await fetch(
-        `/api/drive/download?fileId=${encodeURIComponent(OPERATIVOS_FILE_ID)}`,
-        { headers }
+        `/api/drive/download?fileId=${encodeURIComponent(OPERATIVOS_FILE_ID)}&_t=${Date.now()}`,
+        { headers, cache: 'no-store' }
       );
       if (!dlRes.ok) {
         await handleAuthOrHttpError(dlRes, Boolean(normalizedToken));
@@ -1620,7 +1926,7 @@ export async function syncOperativosFromGoogleSheets(accessToken?: string): Prom
         }
       });
     } else {
-      const tabs = (inspectData.tabs || []) as InspectedSheetTab[];
+      const tabs = (inspectData.sheets || inspectData.tabs || []) as InspectedSheetTab[];
       const targetKeys = ['CREDITO', 'PROVEEDORES', 'LIGADO', 'MERCADERIAS'] as const;
       await Promise.all(
         targetKeys.map(async (key) => {
@@ -1631,10 +1937,13 @@ export async function syncOperativosFromGoogleSheets(accessToken?: string): Prom
           }
           resolvedTitles[key] = match.title;
           const tabRes = await fetch(
-            `/api/sheets/tab-values?fileId=${encodeURIComponent(OPERATIVOS_FILE_ID)}&sheetTitle=${encodeURIComponent(match.title)}&sheetId=${encodeURIComponent(String(match.sheetId))}`,
-            { headers }
+            `/api/sheets/tab-values?fileId=${encodeURIComponent(OPERATIVOS_FILE_ID)}&title=${encodeURIComponent(match.title)}&sheetId=${encodeURIComponent(String(match.sheetId))}&rowCount=${encodeURIComponent(String(match.rowCount || 0))}&columnCount=${encodeURIComponent(String(match.columnCount || 0))}&_t=${Date.now()}`,
+            { headers, cache: 'no-store' }
           );
           if (!tabRes.ok) {
+            if (tabRes.status === 401 || tabRes.status === 403) {
+              await handleAuthOrHttpError(tabRes, Boolean(normalizedToken));
+            }
             warnings.push(`Error leyendo hoja "${match.title}" (${tabRes.status}).`);
             return;
           }

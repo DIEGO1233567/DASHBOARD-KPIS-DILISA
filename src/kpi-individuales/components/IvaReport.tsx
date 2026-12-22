@@ -50,6 +50,7 @@ import {
   persistKpiPeriods,
   syncKpiFromGoogleSheets,
   KpiSheetsAuthRequiredError,
+  isKpiPeriodsAllZero,
 } from '../utils/ivaIsrSheetsSync';
 import {
   ensureValidGoogleToken,
@@ -197,13 +198,17 @@ export const IvaReport: React.FC<IvaReportProps> = ({
 }) => {
   const { unit } = useCurrencyUnit();
   const { dbState } = useKpiDatabase();
+  const ivaDbEntry = dbState.kpis['rubro-iva'];
   const ivaDbPeriods = useMemo(
-    () => (dbState.kpis['rubro-iva']?.periods || {}) as Record<string, IvaPeriodOverrideData>,
-    [dbState.kpis]
+    () => (ivaDbEntry?.periods || {}) as Record<string, IvaPeriodOverrideData>,
+    [ivaDbEntry]
   );
-  const hasIvaData = Object.keys(ivaDbPeriods).length > 0;
+  const hasIvaData =
+    Object.keys(ivaDbPeriods).length > 0 && !isKpiPeriodsAllZero('rubro-iva', ivaDbPeriods);
   const hasIvaDataRef = useRef(false);
   hasIvaDataRef.current = hasIvaData;
+  const ivaUpdatedAtRef = useRef<string>('');
+  ivaUpdatedAtRef.current = ivaDbEntry?.updatedAt || '';
 
   const [isSyncingSheets, setIsSyncingSheets] = useState(false);
   const [sheetsSyncError, setSheetsSyncError] = useState<string | null>(null);
@@ -292,7 +297,12 @@ export const IvaReport: React.FC<IvaReportProps> = ({
   useEffect(() => {
     return subscribeDriveAuthChange((cfg) => {
       const validToken = isDriveTokenValid(cfg) ? cfg.accessToken.trim() : '';
-      if (validToken && (!hasIvaDataRef.current || validToken !== lastSyncedTokenRef.current)) {
+      const lastUpdatedMs = Date.parse(ivaUpdatedAtRef.current || '') || 0;
+      const syncedVeryRecently = Date.now() - lastUpdatedMs < 25000;
+      if (
+        validToken &&
+        (!hasIvaDataRef.current || (!syncedVeryRecently && validToken !== lastSyncedTokenRef.current))
+      ) {
         void performIvaSheetsSync(validToken);
       }
     });

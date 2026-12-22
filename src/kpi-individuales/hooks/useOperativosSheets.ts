@@ -90,6 +90,9 @@ export function useOperativosSheets(autoSyncIfMissing = false): OperativosSheets
         if (bundle.mercaderias) setMercaderias(bundle.mercaderias);
         setLastSyncedAt(bundle.syncedAt);
         setNeedsAuth(false);
+        if (bundle.warnings.length > 0) {
+          setSyncError(bundle.warnings.join(' · '));
+        }
       } catch (firstErr: unknown) {
         if (
           firstErr instanceof OperativosSheetsAuthRequiredError &&

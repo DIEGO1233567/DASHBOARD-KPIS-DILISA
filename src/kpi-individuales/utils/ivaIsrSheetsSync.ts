@@ -82,6 +82,85 @@ async function handleFetchErrorResponse(
   throw new Error(`No se pudo descargar la hoja de Google Sheets de ${kpiLabel} (${details}).`);
 }
 
+const NON_DATA_TAB_TOKENS = [
+  'estatus',
+  'seguimiento',
+  'aclaracion',
+  'aclaraciones',
+  'comentario',
+  'comentarios',
+  'bitacora',
+  'catalogo',
+  'plantilla',
+];
+
+function isIvaPayloadAllZero(payload: IvaPeriodOverrideData | undefined): boolean {
+  if (!payload) return false;
+  const rows = payload.sociedadRows || [];
+  const cRows = payload.contralorRows || [];
+  if (rows.length === 0 && cRows.length === 0) return false;
+  const socAllZero = rows.every(
+    (r) =>
+      Number(r.cuenta22000011 || 0) === 0 &&
+      Number(r.declaracionMensual || 0) === 0 &&
+      Number(r.movimientosConciliacion || 0) === 0 &&
+      Number(r.diferenciaReal || 0) === 0 &&
+      Number(r.kpi || 0) === 0
+  );
+  const conAllZero = cRows.every(
+    (r) =>
+      Number(r.cuenta22000011 || 0) === 0 &&
+      Number(r.declaracionMensual || 0) === 0 &&
+      Number(r.movimientosConciliacion || 0) === 0 &&
+      Number(r.diferenciaReal || 0) === 0 &&
+      Number(r.kpi || 0) === 0
+  );
+  return socAllZero && conAllZero;
+}
+
+function isIsrPayloadAllZero(payload: IsrPeriodOverrideData | undefined): boolean {
+  if (!payload) return false;
+  const rows = payload.sociedadRows || [];
+  const cRows = payload.contralorRows || [];
+  if (rows.length === 0 && cRows.length === 0) return false;
+  const socAllZero = rows.every(
+    (r) =>
+      Number(r.sdo22000001 || 0) === 0 &&
+      Number(r.provisionIsrAnual || 0) === 0 &&
+      Number(r.movimientosConciliacion || 0) === 0 &&
+      Number(r.totalMovConciliados || 0) === 0 &&
+      Number(r.provPpIsr || 0) === 0 &&
+      Number(r.declaracion || 0) === 0 &&
+      Number(r.diferencia || 0) === 0 &&
+      Number(r.kpi || 0) === 0
+  );
+  const conAllZero = cRows.every(
+    (r) =>
+      Number(r.sdo22000001 || 0) === 0 &&
+      Number(r.provisionIsrAnual || 0) === 0 &&
+      Number(r.movimientosConciliacion || 0) === 0 &&
+      Number(r.totalMovConciliados || 0) === 0 &&
+      Number(r.provPpIsr || 0) === 0 &&
+      Number(r.declaracion || 0) === 0 &&
+      Number(r.diferencia || 0) === 0 &&
+      Number(r.kpi || 0) === 0
+  );
+  return socAllZero && conAllZero;
+}
+
+export function isKpiPeriodsAllZero(
+  kpiId: SupportedSheetKpiId,
+  periods: Record<string, unknown> | undefined
+): boolean {
+  if (!periods || typeof periods !== 'object') return false;
+  const vals = Object.values(periods).filter(Boolean);
+  if (vals.length === 0) return false;
+  if (kpiId === 'rubro-iva') {
+    return vals.every((p) => isIvaPayloadAllZero(p as IvaPeriodOverrideData));
+  }
+  return vals.every((p) => isIsrPayloadAllZero(p as IsrPeriodOverrideData));
+}
+
 function scoreIvaTab(tab: InspectedSheetTab): number {
   const n = normalizeText(tab.title);
   let score = 0;
@@ -89,6 +168,10 @@ function scoreIvaTab(tab: InspectedSheetTab): number {
   else if (n === 'base tablero' || n === 'base tablero iva' || n === 'basetablero') score += 45;
   else if (n.includes('base')) score += 20;
   else if (n.includes('iva')) score += 10;
+
+  if (!n.includes('base') && NON_DATA_TAB_TOKENS.some((tok) => n.includes(tok))) {
+    score -= 40;
+  }
 
   const previewText = (tab.previewRows || [])
     .slice(0, 6)
@@ -114,6 +197,10 @@ function scoreIsrTab(tab: InspectedSheetTab): number {
   else if (n.includes('base')) score += 26;
   else if (n.includes('sociedad')) score += 18;
   else if (n.includes('contralor')) score += 16;
+
+  if (!n.includes('base') && NON_DATA_TAB_TOKENS.some((tok) => n.includes(tok))) {
+    score -= 40;
+  }
 
   const previewText = (tab.previewRows || [])
     .slice(0, 8)
@@ -192,11 +279,33 @@ function normalizeParsedToPeriodsMap(
   return out;
 }
 
+const inFlightKpiSyncs = new Map<string, Promise<KpiSheetSyncResult>>();
+
 /**
  * Fetches live IVA or ISR data directly from its configured Google Sheet via JSON API.
  * Uses binary download only if the Drive file is an uploaded .xlsx/.xls/.csv binary (`kind === 'binary'`).
  */
-export async function syncKpiFromGoogleSheets(
+export function syncKpiFromGoogleSheets(
+  kpiId: SupportedSheetKpiId,
+  accessToken?: string,
+  uploadedBy = 'Google Sheets'
+): Promise<KpiSheetSyncResult> {
+  const dedupeKey = `${kpiId}:${accessToken?.trim() || ''}`;
+  const existing = inFlightKpiSyncs.get(dedupeKey);
+  if (existing) {
+    return existing;
+  }
+
+  const run = runSyncKpiFromGoogleSheets(kpiId, accessToken, uploadedBy).finally(() => {
+    if (inFlightKpiSyncs.get(dedupeKey) === run) {
+      inFlightKpiSyncs.delete(dedupeKey);
+    }
+  });
+  inFlightKpiSyncs.set(dedupeKey, run);
+  return run;
+}
+
+async function runSyncKpiFromGoogleSheets(
   kpiId: SupportedSheetKpiId,
   accessToken?: string,
   uploadedBy = 'Google Sheets'
@@ -245,8 +354,8 @@ export async function syncKpiFromGoogleSheets(
     const wb = XLSX.read(buffer, { type: 'array' });
     const parsed = parseFn(wb, sheetTitle, 'acumulado', 'Acumulado (Todos los meses)', uploadedBy);
     const periodsMap = normalizeParsedToPeriodsMap(parsed);
-    if (Object.keys(periodsMap).length === 0) {
-      throw new Error(`No se encontraron registros válidos en la hoja de ${kpiLabel}.`);
+    if (Object.keys(periodsMap).length === 0 || isKpiPeriodsAllZero(kpiId, periodsMap)) {
+      throw new Error(`No se encontraron registros numéricos válidos en la hoja de ${kpiLabel}.`);
     }
     return { kpiId, periodsMap, sheetTitle, parsed };
   }
@@ -264,33 +373,43 @@ export async function syncKpiFromGoogleSheets(
     (a, b) => scoreFn(b) - scoreFn(a) || (b.rowCount || 0) - (a.rowCount || 0)
   );
 
-  // Fast path: try parsing the top-ranked Base/Base Tablero sheet first in a single fetch
+  // Fast path: try parsing the top-ranked Base/Base Tablero sheet first (with 1 transient retry)
   const topTab = rankedTabs[0];
   const fetchedMatrices: Array<{ title: string; values: unknown[][] }> = [];
   let lastError: unknown = null;
 
   if (topTab) {
-    try {
-      const values = await fetchTabValuesMatrix(fileId, topTab, headers, hasToken, kpiLabel);
-      if (values.length > 0) {
-        fetchedMatrices.push({ title: topTab.title, values });
-        const singleWb = buildWorkbookFromSheetMatrices(fetchedMatrices);
-        const parsed = parseFn(
-          singleWb,
-          sheetTitle,
-          'acumulado',
-          'Acumulado (Todos los meses)',
-          uploadedBy
-        );
-        const periodsMap = normalizeParsedToPeriodsMap(parsed);
-        const hasMonthlyPeriods = Object.keys(periodsMap).some((k) => k !== 'acumulado');
-        if (Object.keys(periodsMap).length > 0 && (hasMonthlyPeriods || rankedTabs.length <= 1)) {
-          return { kpiId, periodsMap, sheetTitle, parsed };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const values = await fetchTabValuesMatrix(fileId, topTab, headers, hasToken, kpiLabel);
+        if (values.length > 0) {
+          fetchedMatrices.push({ title: topTab.title, values });
+          const singleWb = buildWorkbookFromSheetMatrices(fetchedMatrices);
+          const parsed = parseFn(
+            singleWb,
+            sheetTitle,
+            'acumulado',
+            'Acumulado (Todos los meses)',
+            uploadedBy
+          );
+          const periodsMap = normalizeParsedToPeriodsMap(parsed);
+          const hasMonthlyPeriods = Object.keys(periodsMap).some((k) => k !== 'acumulado');
+          if (
+            Object.keys(periodsMap).length > 0 &&
+            !isKpiPeriodsAllZero(kpiId, periodsMap) &&
+            (hasMonthlyPeriods || rankedTabs.length <= 1)
+          ) {
+            return { kpiId, periodsMap, sheetTitle, parsed };
+          }
+        }
+        break;
+      } catch (err) {
+        if (err instanceof KpiSheetsAuthRequiredError) throw err;
+        lastError = err;
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 650));
         }
       }
-    } catch (err) {
-      if (err instanceof KpiSheetsAuthRequiredError) throw err;
-      lastError = err;
     }
   }
 
@@ -326,8 +445,8 @@ export async function syncKpiFromGoogleSheets(
     uploadedBy
   );
   const periodsMap = normalizeParsedToPeriodsMap(parsed);
-  if (Object.keys(periodsMap).length === 0) {
-    throw new Error(`No se encontraron registros válidos en la hoja de Google Sheets de ${kpiLabel}.`);
+  if (Object.keys(periodsMap).length === 0 || isKpiPeriodsAllZero(kpiId, periodsMap)) {
+    throw new Error(`No se encontraron importes válidos en la hoja de Google Sheets de ${kpiLabel}.`);
   }
 
   return { kpiId, periodsMap, sheetTitle, parsed };
@@ -439,7 +558,7 @@ export async function persistKpiPeriods(
     return idxA - idxB;
   });
 
-  if (entries.length === 0) return;
+  if (entries.length === 0 || isKpiPeriodsAllZero(kpiId, periodsMap)) return;
 
   // Update local storage and notify context immediately
   writeLocalKpiDbPeriods(kpiId, periodsMap);

@@ -26,6 +26,10 @@ import {
   FileSpreadsheet,
   LogIn,
   RefreshCw,
+  CreditCard,
+  Package,
+  Building,
+  Layers,
 } from 'lucide-react';
 import { LIGADO_SOCIEDADES_DATA, LigadoSociedadRow } from '../data/ligadoContElectData';
 import { RegistroControl } from '../types';
@@ -439,6 +443,9 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
 
   // Detección de scroll para el inmovilizador superior
   const [isScrolled, setIsScrolled] = useState(false);
+  const [activeQuickRubroId, setActiveQuickRubroId] = useState<string | null>(null);
+  const stickyHeaderRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     const onScroll = () => {
       setIsScrolled(window.scrollY > 80);
@@ -447,23 +454,33 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  const selectDashboardTab = (tab: DashboardTab, scrollTop = false) => {
+    setActiveQuickRubroId(null);
+    setActiveDashboardTab(tab);
+    if (scrollTop) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const handleGoToIndice = () => {
-    setActiveDashboardTab('indice');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    selectDashboardTab('indice', true);
   };
 
   const handleScrollToRubro = (id: string) => {
-    if (activeDashboardTab !== 'indice') {
+    const switchingFromOtherTab = activeDashboardTab !== 'indice';
+    setActiveQuickRubroId(id);
+    if (switchingFromOtherTab) {
       setActiveDashboardTab('indice');
     }
     setTimeout(() => {
       const el = document.getElementById(id);
       if (el) {
-        const headerOffset = 95; // Compensación exacta para la barra inmovilizada superior
+        const measuredHeaderHeight = stickyHeaderRef.current?.offsetHeight ?? 110;
+        const headerOffset = measuredHeaderHeight + 12;
         const elementPosition = el.getBoundingClientRect().top;
         const offsetPosition = elementPosition + window.pageYOffset - headerOffset;
         window.scrollTo({
-          top: offsetPosition,
+          top: Math.max(0, offsetPosition),
           behavior: 'smooth',
         });
         el.classList.add('ring-4', 'ring-[#8A185B]', 'shadow-2xl', 'transition-all', 'duration-500');
@@ -471,7 +488,7 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
           el.classList.remove('ring-4', 'ring-[#8A185B]', 'shadow-2xl');
         }, 2500);
       }
-    }, activeDashboardTab !== 'indice' ? 60 : 0);
+    }, switchingFromOtherTab ? 80 : 0);
   };
 
   return (
@@ -481,79 +498,118 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
       {/* BARRA SUPERIOR INMOVILIZADORA DE PESTAÑAS (STICKY TOP EN FLUJO NORMAL)     */}
       {/* Se mantiene visible al hacer scroll sin tapar tableros, modales ni datos   */}
       {/* ========================================================================= */}
-      <header className="sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b-2 border-slate-200 shadow-md text-slate-800 -mt-6 -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 py-2 mb-4 transition-all">
+      <header
+        ref={stickyHeaderRef}
+        className="sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b-2 border-slate-200 shadow-md text-slate-800 -mt-6 -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 py-2 mb-4 transition-all"
+      >
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
-          {/* Bloque con cuadro de pestañas con rango ampliado */}
-          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+          {/* Bloque con accesos rápidos a todos los KPIs individuales */}
+          <div className="flex items-center gap-1.5 flex-wrap">
             {/* Pestaña: Índice General */}
             <button
               type="button"
               onClick={handleGoToIndice}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black transition-all cursor-pointer shadow-xs relative ${
-                activeDashboardTab === 'indice'
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs relative ${
+                activeDashboardTab === 'indice' && !activeQuickRubroId
                   ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
               }`}
               title="Ir al Índice General"
             >
-              <LayoutDashboard className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeDashboardTab === 'indice' ? 'text-amber-300' : 'text-slate-500'}`} />
+              <LayoutDashboard className={`w-3.5 h-3.5 ${activeDashboardTab === 'indice' && !activeQuickRubroId ? 'text-amber-300' : 'text-slate-500'}`} />
               <span>Índice General</span>
             </button>
 
             <span className="w-px h-5 bg-slate-300 mx-0.5 hidden sm:inline" />
 
+            {/* 1. Cartera de Crédito */}
+            <button
+              type="button"
+              onClick={() => handleScrollToRubro('rubro-cartera-credito')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs relative ${
+                activeDashboardTab === 'indice' && activeQuickRubroId === 'rubro-cartera-credito'
+                  ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
+              }`}
+              title="Ir a 1. Cartera de Crédito"
+            >
+              <CreditCard className={`w-3.5 h-3.5 ${activeDashboardTab === 'indice' && activeQuickRubroId === 'rubro-cartera-credito' ? 'text-amber-300' : 'text-sky-600'}`} />
+              <span>{getRubroNumber('rubro-cartera-credito', 1)}. Cartera de Crédito</span>
+            </button>
+
+            {/* 2. Inventario / Costo de Ventas */}
+            <button
+              type="button"
+              onClick={() => handleScrollToRubro('rubro-inventario-cto-vtas')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs relative ${
+                activeDashboardTab === 'indice' && activeQuickRubroId === 'rubro-inventario-cto-vtas'
+                  ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
+              }`}
+              title="Ir a 2. Inventario / Costo de Ventas"
+            >
+              <Package className={`w-3.5 h-3.5 ${activeDashboardTab === 'indice' && activeQuickRubroId === 'rubro-inventario-cto-vtas' ? 'text-amber-300' : 'text-orange-600'}`} />
+              <span>{getRubroNumber('rubro-inventario-cto-vtas', 2)}. Inventario / Costo</span>
+            </button>
+
+            {/* 3. Proveedores */}
+            <button
+              type="button"
+              onClick={() => handleScrollToRubro('rubro-proveedores')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs relative ${
+                activeDashboardTab === 'indice' && activeQuickRubroId === 'rubro-proveedores'
+                  ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
+              }`}
+              title="Ir a 3. Proveedores"
+            >
+              <Building className={`w-3.5 h-3.5 ${activeDashboardTab === 'indice' && activeQuickRubroId === 'rubro-proveedores' ? 'text-amber-300' : 'text-cyan-600'}`} />
+              <span>{getRubroNumber('rubro-proveedores', 3)}. Proveedores</span>
+            </button>
+
             {/* 4. IVA */}
             <button
               type="button"
-              onClick={() => {
-                setActiveDashboardTab('iva');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black transition-all cursor-pointer shadow-xs relative ${
+              onClick={() => selectDashboardTab('iva', true)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs relative ${
                 activeDashboardTab === 'iva'
                   ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
               }`}
               title="Pestaña: 4. IVA"
             >
-              <Receipt className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeDashboardTab === 'iva' ? 'text-amber-300' : 'text-rose-600'}`} />
-              <span>4. IVA</span>
+              <Receipt className={`w-3.5 h-3.5 ${activeDashboardTab === 'iva' ? 'text-amber-300' : 'text-rose-600'}`} />
+              <span>{getRubroNumber('rubro-iva', 4)}. IVA</span>
             </button>
 
             {/* 5. ISR */}
             <button
               type="button"
-              onClick={() => {
-                setActiveDashboardTab('isr');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black transition-all cursor-pointer shadow-xs relative ${
+              onClick={() => selectDashboardTab('isr', true)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs relative ${
                 activeDashboardTab === 'isr'
                   ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
               }`}
               title="Pestaña: 5. ISR"
             >
-              <FileSpreadsheet className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeDashboardTab === 'isr' ? 'text-amber-300' : 'text-indigo-600'}`} />
-              <span>5. ISR</span>
+              <FileSpreadsheet className={`w-3.5 h-3.5 ${activeDashboardTab === 'isr' ? 'text-amber-300' : 'text-indigo-600'}`} />
+              <span>{getRubroNumber('rubro-isr', 5)}. ISR</span>
             </button>
 
             {/* 6. IMSS, SAR E INFONAVIT */}
             <button
               type="button"
-              onClick={() => {
-                setActiveDashboardTab('imss');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black transition-all cursor-pointer shadow-xs relative ${
+              onClick={() => selectDashboardTab('imss', true)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs relative ${
                 activeDashboardTab === 'imss'
                   ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
               }`}
               title="Pestaña: 6. IMSS, SAR E INFONAVIT"
             >
-              <ShieldCheck className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeDashboardTab === 'imss' ? 'text-amber-300' : 'text-teal-600'}`} />
-              <span>6. IMSS, SAR E INFONAVIT</span>
+              <ShieldCheck className={`w-3.5 h-3.5 ${activeDashboardTab === 'imss' ? 'text-amber-300' : 'text-teal-600'}`} />
+              <span>{getRubroNumber('rubro-imss', 6)}. IMSS, SAR E INFONAVIT</span>
             </button>
 
             {/* 7. Pagos Anticipados (abre en otra ventana) */}
@@ -561,85 +617,112 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
               href={PAGOS_ANTICIPADOS_EXTERNAL_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black transition-all cursor-pointer shadow-xs relative bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs relative bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200"
               title="Abrir 7. Pagos Anticipados en otra ventana"
             >
-              <CalendarClock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-600" />
-              <span>7. Pagos Anticipados</span>
+              <CalendarClock className="w-3.5 h-3.5 text-amber-600" />
+              <span>{getRubroNumber('rubro-pagos-anticipados', 7)}. Pagos Anticipados</span>
               <ExternalLink className="w-3 h-3 text-slate-400" />
             </a>
 
             {/* 8. Interempresas */}
             <button
               type="button"
-              onClick={() => setActiveDashboardTab('interempresas')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black transition-all cursor-pointer shadow-xs relative ${
+              onClick={() => selectDashboardTab('interempresas', true)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs relative ${
                 activeDashboardTab === 'interempresas'
                   ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
               }`}
               title="Pestaña: 8. Interempresas"
             >
-              <ArrowLeftRight className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeDashboardTab === 'interempresas' ? 'text-amber-300' : 'text-[#8A185B]'}`} />
-              <span>8. Interempresas</span>
+              <ArrowLeftRight className={`w-3.5 h-3.5 ${activeDashboardTab === 'interempresas' ? 'text-amber-300' : 'text-[#8A185B]'}`} />
+              <span>{getRubroNumber('rubro-intercompanias', 8)}. Interempresas</span>
             </button>
 
             {/* 9. Asociados */}
             <button
               type="button"
-              onClick={() => setActiveDashboardTab('asociados')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black transition-all cursor-pointer shadow-xs relative ${
+              onClick={() => selectDashboardTab('asociados', true)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs relative ${
                 activeDashboardTab === 'asociados'
                   ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
               }`}
               title="Pestaña: 9. Asociados"
             >
-              <Users className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeDashboardTab === 'asociados' ? 'text-amber-300' : 'text-emerald-600'}`} />
-              <span>9. Asociados</span>
+              <Users className={`w-3.5 h-3.5 ${activeDashboardTab === 'asociados' ? 'text-amber-300' : 'text-emerald-600'}`} />
+              <span>{getRubroNumber('rubro-asociados', 9)}. Asociados</span>
             </button>
 
             {/* 10. Cuentas de Mayor */}
             <button
               type="button"
-              onClick={() => {
-                setActiveDashboardTab('cuentas-mayor');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black transition-all cursor-pointer shadow-xs relative ${
+              onClick={() => selectDashboardTab('cuentas-mayor', true)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs relative ${
                 activeDashboardTab === 'cuentas-mayor'
                   ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
               }`}
               title="Pestaña: 10. Cuentas de Mayor"
             >
-              <BookOpen className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeDashboardTab === 'cuentas-mayor' ? 'text-amber-300' : 'text-blue-600'}`} />
-              <span>10. Cuentas de Mayor</span>
+              <BookOpen className={`w-3.5 h-3.5 ${activeDashboardTab === 'cuentas-mayor' ? 'text-amber-300' : 'text-blue-600'}`} />
+              <span>{getRubroNumber('rubro-cuentas-mayor', 10)}. Cuentas de Mayor</span>
+            </button>
+
+            {/* 11. Ligado Contabilidad Electrónica */}
+            <button
+              type="button"
+              onClick={() => handleScrollToRubro('rubro-ligado-cont-elect')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs relative ${
+                activeDashboardTab === 'indice' && activeQuickRubroId === 'rubro-ligado-cont-elect'
+                  ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
+              }`}
+              title="Ir a 11. Ligado Contabilidad Electrónica"
+            >
+              <Link2 className={`w-3.5 h-3.5 ${activeDashboardTab === 'indice' && activeQuickRubroId === 'rubro-ligado-cont-elect' ? 'text-amber-300' : 'text-fuchsia-600'}`} />
+              <span>{getRubroNumber('rubro-ligado-cont-elect', 11)}. Ligado Cont. Elect.</span>
+            </button>
+
+            {/* 12. Conciliación de Ingresos Mercaderías */}
+            <button
+              type="button"
+              onClick={() => handleScrollToRubro('rubro-conc-ing-mercaderias')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs relative ${
+                activeDashboardTab === 'indice' && activeQuickRubroId === 'rubro-conc-ing-mercaderias'
+                  ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
+              }`}
+              title="Ir a 12. Conciliación de Ingresos Mercaderías"
+            >
+              <Layers className={`w-3.5 h-3.5 ${activeDashboardTab === 'indice' && activeQuickRubroId === 'rubro-conc-ing-mercaderias' ? 'text-amber-300' : 'text-lime-600'}`} />
+              <span>{getRubroNumber('rubro-conc-ing-mercaderias', 12)}. Ingresos Mercaderías</span>
             </button>
 
             {/* Aclaraciones */}
             <button
               type="button"
-              onClick={() => setActiveDashboardTab('aclaraciones')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black transition-all cursor-pointer shadow-xs relative ${
+              onClick={() => selectDashboardTab('aclaraciones', true)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs relative ${
                 activeDashboardTab === 'aclaraciones'
                   ? 'bg-[#8A185B] text-white shadow-md scale-[1.02] border-b-[3px] border-b-[#E86C1D]'
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#8A185B] border border-slate-200'
               }`}
               title="Pestaña: Aclaraciones"
             >
-              <HelpCircle className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeDashboardTab === 'aclaraciones' ? 'text-amber-300' : 'text-purple-600'}`} />
+              <HelpCircle className={`w-3.5 h-3.5 ${activeDashboardTab === 'aclaraciones' ? 'text-amber-300' : 'text-purple-600'}`} />
               <span>Aclaraciones</span>
             </button>
           </div>
 
           {/* Botones de acción derecha */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {activeDashboardTab !== 'indice' ? (
               <button
                 type="button"
                 onClick={handleGoToIndice}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black text-[#8A185B] bg-pink-50 hover:bg-pink-100 border border-pink-200 border-b-2 border-b-[#E86C1D] transition-all cursor-pointer shadow-xs active:scale-95"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black text-[#8A185B] bg-pink-50 hover:bg-pink-100 border border-pink-200 border-b-2 border-b-[#E86C1D] transition-all cursor-pointer shadow-xs active:scale-95"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Volver al Índice General</span>
@@ -647,8 +730,11 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
             ) : (
               <button
                 type="button"
-                onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-xs md:text-sm font-black text-white bg-[#E86C1D] hover:bg-[#d45f17] border border-amber-600 transition-all cursor-pointer shadow-xs active:scale-95"
+                onClick={() => {
+                  setActiveQuickRubroId(null);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-black text-white bg-[#E86C1D] hover:bg-[#d45f17] border border-amber-600 transition-all cursor-pointer shadow-xs active:scale-95"
                 title="Subir al inicio del Índice"
               >
                 <ArrowUp className="w-3.5 h-3.5" />

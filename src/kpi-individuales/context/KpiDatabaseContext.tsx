@@ -8,6 +8,7 @@ import {
   type KpiId,
   type KpiPeriodPayload,
 } from '../types/kpiDatabase';
+import { isKpiPeriodsAllZero } from '../utils/ivaIsrSheetsSync';
 
 const LOCAL_KPI_DB_STORAGE_KEY = 'liverpool_kpi_db_v2';
 const LEGACY_LOCAL_ISR_DB_STORAGE_KEY = 'liverpool_isr_kpi_db_v1';
@@ -81,8 +82,14 @@ function readLocalKpiDb(): KpiDatabaseState | null {
     if (!parsed || typeof parsed !== 'object') return null;
     const kpis: Partial<Record<KpiId, KpiDatabaseState['kpis'][KpiId]>> = {};
     if (parsed.kpis && typeof parsed.kpis === 'object') {
-      if (parsed.kpis['rubro-iva']) kpis['rubro-iva'] = parsed.kpis['rubro-iva'];
-      if (parsed.kpis['rubro-isr']) kpis['rubro-isr'] = parsed.kpis['rubro-isr'];
+      const ivaRec = parsed.kpis['rubro-iva'];
+      if (ivaRec && !isKpiPeriodsAllZero('rubro-iva', ivaRec.periods)) {
+        kpis['rubro-iva'] = ivaRec;
+      }
+      const isrRec = parsed.kpis['rubro-isr'];
+      if (isrRec && !isKpiPeriodsAllZero('rubro-isr', isrRec.periods)) {
+        kpis['rubro-isr'] = isrRec;
+      }
     }
     return {
       version: typeof parsed.version === 'number' ? parsed.version : 1,
@@ -253,8 +260,12 @@ export const KpiDatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ c
       const mergedKpis: Partial<Record<KpiId, KpiDatabaseState['kpis'][KpiId]>> = {};
 
       for (const kpiId of ['rubro-iva', 'rubro-isr'] as const) {
-        const serverRec = body?.kpis?.[kpiId];
-        const localRec = localBackup?.kpis?.[kpiId];
+        const rawServerRec = body?.kpis?.[kpiId];
+        const rawLocalRec = localBackup?.kpis?.[kpiId];
+        const serverRec =
+          rawServerRec && !isKpiPeriodsAllZero(kpiId, rawServerRec.periods) ? rawServerRec : undefined;
+        const localRec =
+          rawLocalRec && !isKpiPeriodsAllZero(kpiId, rawLocalRec.periods) ? rawLocalRec : undefined;
         const serverHas = Boolean(serverRec?.periods && Object.keys(serverRec.periods).length > 0);
         const localHas = Boolean(localRec?.periods && Object.keys(localRec.periods).length > 0);
 

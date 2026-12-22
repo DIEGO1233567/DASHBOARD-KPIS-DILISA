@@ -51,6 +51,7 @@ import {
   persistKpiPeriods,
   syncKpiFromGoogleSheets,
   KpiSheetsAuthRequiredError,
+  isKpiPeriodsAllZero,
 } from '../utils/ivaIsrSheetsSync';
 import {
   ensureValidGoogleToken,
@@ -141,18 +142,22 @@ export const IsrReport: React.FC<IsrReportProps> = ({
 }) => {
   const { unit } = useCurrencyUnit();
   const { dbState } = useKpiDatabase();
+  const isrDbEntry = dbState.kpis['rubro-isr'];
   const isrDbPeriods = useMemo(() => {
-    const raw = (dbState.kpis['rubro-isr']?.periods || {}) as Record<string, IsrPeriodOverrideData>;
+    const raw = (isrDbEntry?.periods || {}) as Record<string, IsrPeriodOverrideData>;
     const normalized: Record<string, IsrPeriodOverrideData> = {};
     for (const [k, v] of Object.entries(raw)) {
       if (!v) continue;
       normalized[k.trim().toLowerCase()] = v;
     }
     return normalized;
-  }, [dbState.kpis]);
-  const hasIsrData = Object.keys(isrDbPeriods).length > 0;
+  }, [isrDbEntry]);
+  const hasIsrData =
+    Object.keys(isrDbPeriods).length > 0 && !isKpiPeriodsAllZero('rubro-isr', isrDbPeriods);
   const hasIsrDataRef = useRef(false);
   hasIsrDataRef.current = hasIsrData;
+  const isrUpdatedAtRef = useRef<string>('');
+  isrUpdatedAtRef.current = isrDbEntry?.updatedAt || '';
 
   const [isSyncingSheets, setIsSyncingSheets] = useState(false);
   const [sheetsSyncError, setSheetsSyncError] = useState<string | null>(null);
@@ -245,7 +250,12 @@ export const IsrReport: React.FC<IsrReportProps> = ({
   useEffect(() => {
     return subscribeDriveAuthChange((cfg) => {
       const validToken = isDriveTokenValid(cfg) ? cfg.accessToken.trim() : '';
-      if (validToken && (!hasIsrDataRef.current || validToken !== lastSyncedTokenRef.current)) {
+      const lastUpdatedMs = Date.parse(isrUpdatedAtRef.current || '') || 0;
+      const syncedVeryRecently = Date.now() - lastUpdatedMs < 25000;
+      if (
+        validToken &&
+        (!hasIsrDataRef.current || (!syncedVeryRecently && validToken !== lastSyncedTokenRef.current))
+      ) {
         void performIsrSheetsSync(validToken);
       }
     });

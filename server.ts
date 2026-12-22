@@ -47,18 +47,91 @@ interface ServerKpiDbState {
   history: any[];
 }
 
+function isIvaPeriodAllZero(payload: any): boolean {
+  const rows = Array.isArray(payload?.sociedadRows) ? payload.sociedadRows : [];
+  const cRows = Array.isArray(payload?.contralorRows) ? payload.contralorRows : [];
+  if (rows.length === 0 && cRows.length === 0) return false;
+  const socAllZero = rows.every(
+    (r: any) =>
+      Number(r?.cuenta22000011 || 0) === 0 &&
+      Number(r?.declaracionMensual || 0) === 0 &&
+      Number(r?.movimientosConciliacion || 0) === 0 &&
+      Number(r?.diferenciaReal || 0) === 0 &&
+      Number(r?.kpi || 0) === 0
+  );
+  const conAllZero = cRows.every(
+    (r: any) =>
+      Number(r?.cuenta22000011 || 0) === 0 &&
+      Number(r?.declaracionMensual || 0) === 0 &&
+      Number(r?.movimientosConciliacion || 0) === 0 &&
+      Number(r?.diferenciaReal || 0) === 0 &&
+      Number(r?.kpi || 0) === 0
+  );
+  return socAllZero && conAllZero;
+}
+
+function isIsrPeriodAllZero(payload: any): boolean {
+  const rows = Array.isArray(payload?.sociedadRows) ? payload.sociedadRows : [];
+  const cRows = Array.isArray(payload?.contralorRows) ? payload.contralorRows : [];
+  if (rows.length === 0 && cRows.length === 0) return false;
+  const socAllZero = rows.every(
+    (r: any) =>
+      Number(r?.sdo22000001 || 0) === 0 &&
+      Number(r?.provisionIsrAnual || 0) === 0 &&
+      Number(r?.movimientosConciliacion || 0) === 0 &&
+      Number(r?.totalMovConciliados || 0) === 0 &&
+      Number(r?.provPpIsr || 0) === 0 &&
+      Number(r?.declaracion || 0) === 0 &&
+      Number(r?.diferencia || 0) === 0 &&
+      Number(r?.kpi || 0) === 0
+  );
+  const conAllZero = cRows.every(
+    (r: any) =>
+      Number(r?.sdo22000001 || 0) === 0 &&
+      Number(r?.provisionIsrAnual || 0) === 0 &&
+      Number(r?.movimientosConciliacion || 0) === 0 &&
+      Number(r?.totalMovConciliados || 0) === 0 &&
+      Number(r?.provPpIsr || 0) === 0 &&
+      Number(r?.declaracion || 0) === 0 &&
+      Number(r?.diferencia || 0) === 0 &&
+      Number(r?.kpi || 0) === 0
+  );
+  return socAllZero && conAllZero;
+}
+
+function isKpiPeriodsAllZero(kpiId: string, periods: Record<string, any> | undefined): boolean {
+  if (!periods || typeof periods !== 'object') return false;
+  const vals = Object.values(periods).filter(Boolean);
+  if (vals.length === 0) return false;
+  if (kpiId === 'rubro-iva') return vals.every((p) => isIvaPeriodAllZero(p));
+  if (kpiId === 'rubro-isr') return vals.every((p) => isIsrPeriodAllZero(p));
+  return false;
+}
+
 function loadKpiDbFromDisk(): ServerKpiDbState {
   try {
     if (fs.existsSync(KPI_DB_FILE)) {
       const raw = fs.readFileSync(KPI_DB_FILE, 'utf-8');
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
-        return {
+        const rawKpis = parsed.kpis && typeof parsed.kpis === 'object' ? { ...parsed.kpis } : {};
+        let cleaned = false;
+        for (const kId of ['rubro-iva', 'rubro-isr']) {
+          if (rawKpis[kId] && isKpiPeriodsAllZero(kId, rawKpis[kId]?.periods)) {
+            delete rawKpis[kId];
+            cleaned = true;
+          }
+        }
+        const loaded: ServerKpiDbState = {
           version: typeof parsed.version === 'number' ? parsed.version : 1,
           updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
-          kpis: parsed.kpis && typeof parsed.kpis === 'object' ? parsed.kpis : {},
+          kpis: rawKpis,
           history: Array.isArray(parsed.history) ? parsed.history : [],
         };
+        if (cleaned) {
+          saveKpiDbToDisk(loaded);
+        }
+        return loaded;
       }
     }
   } catch (err) {
@@ -105,6 +178,11 @@ app.post('/api/kpi-db/:kpiId/period/:periodKey', (req, res) => {
   }
 
   const payload = req.body;
+  if (isKpiPeriodsAllZero(kpiId, { [normPeriod]: payload })) {
+    return res.status(422).json({
+      error: 'Los datos recibidos tienen todos los importes en cero y no se guardaron para proteger la base.',
+    });
+  }
   const now = new Date().toISOString();
   const existingPeriods = kpiDbState.kpis[kpiId]?.periods || {};
 
@@ -154,13 +232,19 @@ app.post('/api/kpi-db/:kpiId/batch', (req, res) => {
     return res.status(400).json({ error: 'El campo periods es requerido.' });
   }
 
-  const now = new Date().toISOString();
-  const basePeriods = replaceAll ? {} : { ...(kpiDbState.kpis[kpiId]?.periods || {}) };
   const normalizedIncoming: Record<string, any> = {};
   for (const [k, v] of Object.entries(periods)) {
     normalizedIncoming[k.toLowerCase()] = v;
   }
 
+  if (isKpiPeriodsAllZero(kpiId, normalizedIncoming)) {
+    return res.status(422).json({
+      error: 'Los datos sincronizados no contienen importes válidos y fueron rechazados para evitar sobrescribir la base.',
+    });
+  }
+
+  const now = new Date().toISOString();
+  const basePeriods = replaceAll ? {} : { ...(kpiDbState.kpis[kpiId]?.periods || {}) };
   const nextPeriods = { ...basePeriods, ...normalizedIncoming };
   const entries = Object.entries(normalizedIncoming);
   const nextHistory = [...kpiDbState.history];
@@ -310,6 +394,28 @@ function columnToLetter(colNum: number): string {
   return letters || 'Z';
 }
 
+async function fetchGoogleWithRetry(
+  url: string,
+  init: RequestInit,
+  maxRetries = 3
+): Promise<Response> {
+  let lastRes: Response | null = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const res = await fetch(url, init);
+    if (res.ok || (res.status !== 429 && res.status < 500)) {
+      return res;
+    }
+    lastRes = res;
+    if (attempt < maxRetries) {
+      const retryAfterHeader = Number(res.headers.get('retry-after') || '0');
+      const baseDelay = retryAfterHeader > 0 ? retryAfterHeader * 1000 : 450 * Math.pow(2, attempt);
+      const jitter = Math.floor(Math.random() * 250);
+      await new Promise((resolve) => setTimeout(resolve, Math.min(baseDelay + jitter, 5000)));
+    }
+  }
+  return lastRes!;
+}
+
 /**
  * Lightweight spreadsheet inspector:
  * - Detects binary Drive files (.xlsx/.csv) vs native Google Sheets
@@ -379,7 +485,7 @@ app.get('/api/sheets/inspect', async (req, res) => {
     }
 
     // 2. Fetch Google Sheets metadata
-    const metaRes = await fetch(
+    const metaRes = await fetchGoogleWithRetry(
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(fileId)}?fields=properties.title,sheets.properties`,
       { headers, cache: 'no-store' }
     );
@@ -422,7 +528,7 @@ app.get('/api/sheets/inspect', async (req, res) => {
       const rangesQuery = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join('&');
 
       try {
-        const batchRes = await fetch(
+        const batchRes = await fetchGoogleWithRetry(
           `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(fileId)}/values:batchGet?${rangesQuery}&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`,
           { headers, cache: 'no-store' }
         );
@@ -444,9 +550,10 @@ app.get('/api/sheets/inspect', async (req, res) => {
           for (let j = 0; j < chunk.length; j++) {
             const p = chunk[j];
             try {
-              const singleRes = await fetch(
+              const singleRes = await fetchGoogleWithRetry(
                 `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(fileId)}/values/${encodeURIComponent(ranges[j])}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`,
-                { headers, cache: 'no-store' }
+                { headers, cache: 'no-store' },
+                2
               );
               if (singleRes.ok) {
                 const singleJson = await singleRes.json();
@@ -524,7 +631,7 @@ app.get('/api/sheets/tab-values', async (req, res) => {
 
     const fetchRange = async (startRow: number, endRow: number): Promise<{ ok: boolean; values: any[][]; status: number; err: string }> => {
       const range = `'${escapedTitle}'!A${startRow}:${lastCol}${endRow}`;
-      const r = await fetch(
+      const r = await fetchGoogleWithRetry(
         `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(fileId)}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`,
         { headers, cache: 'no-store' }
       );

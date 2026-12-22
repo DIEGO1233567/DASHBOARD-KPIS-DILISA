@@ -46,7 +46,10 @@ export interface SinglePayloadCachedDataset<T> {
   data: T;
   sheetName: string;
   syncedAt: string;
+  schemaVersion?: number;
 }
+
+const LIGADO_CACHE_SCHEMA_VERSION = 3;
 
 const memoryCache: {
   asociados?: CachedSheetDataset<AsociadoRecord>;
@@ -334,6 +337,7 @@ async function saveSinglePayloadCache<T>(
     data,
     sheetName,
     syncedAt: new Date().toISOString(),
+    ...(key === 'ligado' ? { schemaVersion: LIGADO_CACHE_SCHEMA_VERSION } : {}),
   };
   (memoryCache as Record<string, unknown>)[key] = entry;
 
@@ -363,6 +367,9 @@ async function loadSinglePayloadCache<T>(
 ): Promise<SinglePayloadCachedDataset<T> | null> {
   const mem = (memoryCache as Record<string, SinglePayloadCachedDataset<T> | undefined>)[key];
   if (mem && mem.data) {
+    if (key === 'ligado' && mem.schemaVersion !== LIGADO_CACHE_SCHEMA_VERSION) {
+      return null;
+    }
     return mem;
   }
   try {
@@ -376,11 +383,17 @@ async function loadSinglePayloadCache<T>(
       req.onerror = () => reject(req.error);
     });
     if (res && res.data) {
+      if (key === 'ligado' && res.schemaVersion !== LIGADO_CACHE_SCHEMA_VERSION) {
+        return null;
+      }
       (memoryCache as Record<string, unknown>)[key] = res;
       return res;
     }
     return null;
   } catch {
+    if (key === 'ligado' && mem?.schemaVersion !== LIGADO_CACHE_SCHEMA_VERSION) {
+      return null;
+    }
     return mem || null;
   }
 }

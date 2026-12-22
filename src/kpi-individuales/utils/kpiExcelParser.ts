@@ -1131,11 +1131,19 @@ function parseBaseTableroIvaSheet(
     throw new Error(`No se encontraron filas de datos debajo de los encabezados en la hoja "${sheetName}".`);
   }
 
+  const hasCtaCol = hasMatchingColumn(headers, IVA_COL_CTA);
+  const hasDeclCol = hasMatchingColumn(headers, IVA_COL_DECL);
   const hasImportacionesCol = hasMatchingColumn(headers, IVA_COL_IMPORTACIONES);
   const hasMonederosCol = hasMatchingColumn(headers, IVA_COL_MONEDEROS);
   const hasSaldoFavorCol = hasMatchingColumn(headers, IVA_COL_SALDO_FAVOR);
   const hasMovCol = hasMatchingColumn(headers, IVA_COL_MOV);
   const hasDifCol = hasMatchingColumn(headers, IVA_COL_DIF);
+  const hasKpiCol = hasMatchingColumn(headers, IVA_COL_KPI);
+  if (!hasCtaCol && !hasDeclCol && !hasMovCol && !hasDifCol && !hasKpiCol) {
+    throw new Error(
+      `La hoja "${sheetName}" no contiene columnas numéricas de IVA (Cuenta 22000011, Declaración, Diferencia o KPI).`
+    );
+  }
   const mesColKey = findBestMonthColumnKey(headers, rows, IVA_COL_MES);
   const mesDateOrder = detectColumnDateOrder(rows, mesColKey);
   const includeMovimientos = hasImportacionesCol || hasMonederosCol || hasSaldoFavorCol || hasMovCol;
@@ -1512,6 +1520,15 @@ export function parseIvaWorkbook(
 
     const normSheet = normalizeText(sheetName);
     const normHeaders = headers.map((h) => normalizeText(h));
+
+    const hasIvaNumericCol =
+      hasMatchingColumn(headers, IVA_COL_CTA) ||
+      hasMatchingColumn(headers, IVA_COL_DECL) ||
+      hasMatchingColumn(headers, IVA_COL_MOV) ||
+      hasMatchingColumn(headers, IVA_COL_DIF) ||
+      hasMatchingColumn(headers, IVA_COL_KPI) ||
+      hasMatchingColumn(headers, IVA_COL_IMPORTACIONES);
+    if (!hasIvaNumericCol) continue;
 
     const hasMovColumns =
       normHeaders.some((h) => h.includes('importacion')) ||
@@ -2043,12 +2060,19 @@ function parseBaseTableroIsrSheet(
     throw new Error(`No se encontraron filas de datos debajo de los encabezados en la hoja "${sheetName}".`);
   }
 
+  const hasSdoCol = hasMatchingColumn(headers, ISR_COL_SDO);
   const hasProvAnualCol = hasMatchingColumn(headers, ISR_COL_PROV_ANUAL);
   const hasMovConcCol = hasMatchingColumn(headers, ISR_COL_MOV_CONC);
   const hasTotalMovCol = hasMatchingColumn(headers, ISR_COL_TOTAL_MOV);
   const hasProvPpCol = hasMatchingColumn(headers, ISR_COL_PROV_PP);
   const hasDeclaracionCol = hasMatchingColumn(headers, ISR_COL_DECLARACION);
   const hasDiferenciaCol = hasMatchingColumn(headers, ISR_COL_DIFERENCIA);
+  const hasKpiCol = hasMatchingColumn(headers, ISR_COL_KPI);
+  if (!hasSdoCol && !hasProvAnualCol && !hasProvPpCol && !hasDeclaracionCol && !hasDiferenciaCol && !hasKpiCol) {
+    throw new Error(
+      `La hoja "${sheetName}" no contiene columnas numéricas de ISR (Sdo 22000001, Provisión, Declaración, Diferencia o KPI).`
+    );
+  }
   const mesColKey = findBestMonthColumnKey(headers, rows, ISR_COL_MES);
   const mesDateOrder = detectColumnDateOrder(rows, mesColKey);
 
@@ -2517,6 +2541,15 @@ export function parseIsrWorkbook(
     const normHeaders = headers.map((h) => normalizeText(h));
     const mesColKey = findBestMonthColumnKey(headers, rows, ISR_COL_MES);
     const mesDateOrder = detectColumnDateOrder(rows, mesColKey);
+
+    const hasIsrNumericCol =
+      hasMatchingColumn(headers, ISR_COL_SDO) ||
+      hasMatchingColumn(headers, ISR_COL_PROV_ANUAL) ||
+      hasMatchingColumn(headers, ISR_COL_PROV_PP) ||
+      hasMatchingColumn(headers, ISR_COL_DECLARACION) ||
+      hasMatchingColumn(headers, ISR_COL_DIFERENCIA) ||
+      hasMatchingColumn(headers, ISR_COL_KPI);
+    if (!hasIsrNumericCol) continue;
 
     const hasSocColumns =
       normHeaders.some((h) => h.includes('razon social') || h.includes('denominacion')) ||
