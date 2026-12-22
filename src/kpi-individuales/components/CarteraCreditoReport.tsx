@@ -30,11 +30,16 @@ export const CarteraCreditoReport: React.FC<CarteraCreditoReportProps> = ({
     connectGoogleAndSync,
   } = useOperativosSheets(true);
 
-  const [activePeriod, setActivePeriod] = useState<CarteraPeriodMode>('septiembre');
+  const [activePeriod, setActivePeriod] = useState<CarteraPeriodMode | undefined>(undefined);
+  const resolvedPeriod: CarteraPeriodMode =
+    activePeriod ||
+    (credito?.availableMonths?.length
+      ? credito.availableMonths[credito.availableMonths.length - 1]
+      : 'septiembre');
 
   const handleExportPdf = () => {
     exportCarteraCreditoPdf({
-      period: activePeriod,
+      period: resolvedPeriod,
       year: credito?.availableYears?.[0] || '2026',
       responsable: credito?.responsable || 'MIGUEL PUEBLA',
       area: credito?.area || 'NEGOCIOS FINANCIEROS',
@@ -108,7 +113,7 @@ export const CarteraCreditoReport: React.FC<CarteraCreditoReportProps> = ({
             elementId="rubro-cartera-credito"
             title="KPI CARTERA DE CRÉDITO"
             kpiSubtitle="Conciliación Sistema de Crédito vs Contabilidad (SAP)"
-            periodo={activePeriod === 'todos' ? `Acumulado ${credito?.availableYears?.[0] || '2026'}` : `${activePeriod.toUpperCase()} ${credito?.availableYears?.[0] || '2026'}`}
+            periodo={resolvedPeriod === 'todos' ? `Acumulado ${credito?.availableYears?.[0] || '2026'}` : `${resolvedPeriod.toUpperCase()} ${credito?.availableYears?.[0] || '2026'}`}
             filename="Liverpool_KPI_Cartera_Credito_Direccion"
             onExport={handleExportPdf}
           />
@@ -137,7 +142,7 @@ export const CarteraCreditoReport: React.FC<CarteraCreditoReportProps> = ({
       <div className="p-6 sm:p-8 space-y-8 bg-white font-sans">
         {/* MATRIZ DE CONCILIACIÓN SISTEMA DE CRÉDITO VS CONTABILIDAD (SAP) */}
         <CarteraCreditoMatriz 
-          activePeriod={activePeriod}
+          activePeriod={resolvedPeriod}
           onPeriodChange={setActivePeriod}
           sheetData={credito}
         />

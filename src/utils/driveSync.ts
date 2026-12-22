@@ -385,10 +385,12 @@ export async function syncFromGoogleDrive(
     onProgress?.(45, 'Intentando conexión alternativa...');
     const directUrls: { url: string; useAuth: boolean }[] = [];
     if (accessToken) {
-      directUrls.push({
-        url: `https://docs.google.com/spreadsheets/d/${fileId}/gviz/tq?tqx=out:csv&tq=&_t=${nowTs}`,
-        useAuth: true,
-      });
+      if (targetGid) {
+        directUrls.push({
+          url: `https://docs.google.com/spreadsheets/d/${fileId}/export?format=csv&gid=${encodeURIComponent(targetGid)}&id=${fileId}&_t=${nowTs}`,
+          useAuth: true,
+        });
+      }
       directUrls.push({
         url: `https://docs.google.com/spreadsheets/d/${fileId}/export?format=xlsx&_t=${nowTs}`,
         useAuth: true,
@@ -399,10 +401,12 @@ export async function syncFromGoogleDrive(
       });
     }
 
-    directUrls.push({
-      url: `https://docs.google.com/spreadsheets/d/${fileId}/gviz/tq?tqx=out:csv&_t=${nowTs}`,
-      useAuth: false,
-    });
+    if (targetGid) {
+      directUrls.push({
+        url: `https://docs.google.com/spreadsheets/d/${fileId}/export?format=csv&gid=${encodeURIComponent(targetGid)}&id=${fileId}&_t=${nowTs}`,
+        useAuth: false,
+      });
+    }
     directUrls.push({
       url: `https://docs.google.com/spreadsheets/d/${fileId}/export?format=xlsx&_t=${nowTs}`,
       useAuth: false,
@@ -411,6 +415,12 @@ export async function syncFromGoogleDrive(
       url: `https://drive.google.com/uc?export=download&id=${fileId}&_t=${nowTs}`,
       useAuth: false,
     });
+    if (!accessToken) {
+      directUrls.push({
+        url: `https://docs.google.com/spreadsheets/d/${fileId}/gviz/tq?tqx=out:csv&_t=${nowTs}`,
+        useAuth: false,
+      });
+    }
 
     for (const item of directUrls) {
       try {

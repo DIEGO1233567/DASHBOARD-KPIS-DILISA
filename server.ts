@@ -400,20 +400,162 @@ async function fetchGoogleWithRetry(
   maxRetries = 3
 ): Promise<Response> {
   let lastRes: Response | null = null;
+  let lastErr: unknown = null;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const res = await fetch(url, init);
-    if (res.ok || (res.status !== 429 && res.status < 500)) {
-      return res;
+    try {
+      const res = await fetch(url, init);
+      let shouldRetry = res.status === 429 || res.status >= 500;
+      if (!res.ok && res.status === 403 && attempt < maxRetries) {
+        const bodyPeek = await res
+          .clone()
+          .text()
+          .then((t) => t.toLowerCase())
+          .catch(() => '');
+        if (
+          bodyPeek.includes('ratelimitexceeded') ||
+          bodyPeek.includes('userratelimitexceeded') ||
+          bodyPeek.includes('quotaexceeded')
+        ) {
+          shouldRetry = true;
+        }
+      }
+      if (res.ok || !shouldRetry) {
+        return res;
+      }
+      lastRes = res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= maxRetries) {
+        throw err;
+      }
     }
-    lastRes = res;
     if (attempt < maxRetries) {
-      const retryAfterHeader = Number(res.headers.get('retry-after') || '0');
+      const retryAfterHeader = lastRes ? Number(lastRes.headers.get('retry-after') || '0') : 0;
       const baseDelay = retryAfterHeader > 0 ? retryAfterHeader * 1000 : 450 * Math.pow(2, attempt);
       const jitter = Math.floor(Math.random() * 250);
       await new Promise((resolve) => setTimeout(resolve, Math.min(baseDelay + jitter, 5000)));
     }
   }
-  return lastRes!;
+  if (lastRes) return lastRes;
+  throw lastErr || new Error('Google request failed');
+}
+
+interface PaginatedSheetResult {
+  ok: boolean;
+  values: any[][];
+  authStatus: number | null;
+  status: number;
+  err: string;
+}
+
+/**
+ * Reads ALL populated cells of a Google Sheets tab via Sheets API v4 values.get,
+ * bypassing any active basicFilter / filterViews on the spreadsheet.
+ * Uses recursive adaptive chunk bisection (10,000 -> 5,000 -> ... -> 250 rows)
+ * so wide/dense sheets never hit Google's 10MB JSON payload limit or fall back to filter-sensitive gviz/tq.
+ */
+async function fetchSheetTabValuesPaginated(
+  fileId: string,
+  title: string,
+  rowCount: number,
+  columnCount: number,
+  headers: Record<string, string>
+): Promise<PaginatedSheetResult> {
+  const escapedTitle = String(title || 'Hoja').replace(/'/g, "''");
+  const lastCol = columnToLetter(Math.min(Math.max(columnCount || 80, 35), 500));
+  const maxRows = rowCount > 0 ? rowCount : 250000;
+  const CHUNK_ROWS = 10000;
+  const MIN_CHUNK_ROWS = 250;
+
+  const fetchSingleRange = async (
+    startRow: number,
+    endRow: number
+  ): Promise<{ ok: boolean; values: any[][]; status: number; err: string }> => {
+    const range = `'${escapedTitle}'!A${startRow}:${lastCol}${endRow}`;
+    const r = await fetchGoogleWithRetry(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(fileId)}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`,
+      { headers, cache: 'no-store' }
+    );
+    if (r.ok) {
+      const json = await r.json();
+      return {
+        ok: true,
+        values: Array.isArray(json.values) ? json.values : [],
+        status: r.status,
+        err: '',
+      };
+    }
+    const txt = await r.text().catch(() => '');
+    return { ok: false, values: [], status: r.status, err: txt.slice(0, 220) };
+  };
+
+  const fetchRangeAdaptive = async (startRow: number, endRow: number): Promise<PaginatedSheetResult> => {
+    const res = await fetchSingleRange(startRow, endRow);
+    if (res.ok) {
+      return { ok: true, values: res.values, authStatus: null, status: res.status, err: '' };
+    }
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        values: [],
+        authStatus: res.status,
+        status: res.status,
+        err: `Sheets values HTTP ${res.status}: ${res.err}`,
+      };
+    }
+    const span = endRow - startRow + 1;
+    if (span <= MIN_CHUNK_ROWS) {
+      return {
+        ok: false,
+        values: [],
+        authStatus: null,
+        status: res.status,
+        err: `Sheets values HTTP ${res.status}: ${res.err}`,
+      };
+    }
+    const mid = startRow + Math.floor(span / 2) - 1;
+    const left = await fetchRangeAdaptive(startRow, mid);
+    if (!left.ok) return left;
+    const right = await fetchRangeAdaptive(mid + 1, endRow);
+    if (!right.ok) return right;
+    return {
+      ok: true,
+      values: [...left.values, ...right.values],
+      authStatus: null,
+      status: 200,
+      err: '',
+    };
+  };
+
+  const allValues: any[][] = [];
+  let emptyChunksInARow = 0;
+
+  for (let startRow = 1; startRow <= maxRows; startRow += CHUNK_ROWS) {
+    const endRow = Math.min(startRow + CHUNK_ROWS - 1, maxRows);
+    const chunkRes = await fetchRangeAdaptive(startRow, endRow);
+    if (!chunkRes.ok) {
+      return {
+        ok: false,
+        values: allValues,
+        authStatus: chunkRes.authStatus,
+        status: chunkRes.status,
+        err: chunkRes.err,
+      };
+    }
+    if (chunkRes.values.length === 0) {
+      emptyChunksInARow++;
+      if (emptyChunksInARow >= 2) {
+        break;
+      }
+    } else {
+      emptyChunksInARow = 0;
+      for (const row of chunkRes.values) {
+        allValues.push(row);
+      }
+    }
+  }
+
+  return { ok: true, values: allValues, authStatus: null, status: 200, err: '' };
 }
 
 /**
@@ -522,7 +664,7 @@ app.get('/api/sheets/inspect', async (req, res) => {
       const ranges = chunk.map((p) => {
         const escapedTitle = String(p.title || 'Hoja').replace(/'/g, "''");
         const maxRow = Math.max(1, Math.min(Number(p.gridProperties?.rowCount || 25), 25));
-        const lastCol = columnToLetter(Math.min(Math.max(Number(p.gridProperties?.columnCount || 52), 26), 60));
+        const lastCol = columnToLetter(Math.min(Math.max(Number(p.gridProperties?.columnCount || 52), 26), 100));
         return `'${escapedTitle}'!A1:${lastCol}${maxRow}`;
       });
       const rangesQuery = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join('&');
@@ -619,134 +761,67 @@ app.get('/api/sheets/tab-values', async (req, res) => {
       headers['Authorization'] = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
     }
 
-    const escapedTitle = title.replace(/'/g, "''");
-    const lastCol = columnToLetter(Math.min(Math.max(columnCount || 52, 35), 100));
-    const maxRows = rowCount > 0 ? rowCount : 250000;
-    const allValues: any[][] = [];
-
     let lastStatus = 0;
     let lastDetails = '';
     let authStatus: number | null = null;
-    let failedRange = false;
-
-    const fetchRange = async (startRow: number, endRow: number): Promise<{ ok: boolean; values: any[][]; status: number; err: string }> => {
-      const range = `'${escapedTitle}'!A${startRow}:${lastCol}${endRow}`;
-      const r = await fetchGoogleWithRetry(
-        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(fileId)}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`,
-        { headers, cache: 'no-store' }
-      );
-      if (r.ok) {
-        const json = await r.json();
-        return { ok: true, values: Array.isArray(json.values) ? json.values : [], status: r.status, err: '' };
-      }
-      const txt = await r.text().catch(() => '');
-      return { ok: false, values: [], status: r.status, err: txt.slice(0, 220) };
-    };
 
     if (token) {
-      const CHUNK_ROWS = 15000;
-      let startRow = 1;
+      const paginated = await fetchSheetTabValuesPaginated(
+        fileId,
+        title,
+        rowCount,
+        columnCount,
+        headers
+      );
 
-      while (startRow <= maxRows) {
-        const endRow = Math.min(startRow + CHUNK_ROWS - 1, maxRows);
-        const chunkSize = endRow - startRow + 1;
-        const chunkRes = await fetchRange(startRow, endRow);
-
-        if (chunkRes.ok) {
-          if (chunkRes.values.length === 0) {
-            break;
-          }
-          for (const row of chunkRes.values) {
-            allValues.push(row);
-          }
-          // If Google trimmed >1000 trailing blank rows, we've reached the end of populated data
-          if (chunkRes.values.length < chunkSize - 1000) {
-            break;
-          }
-          startRow = endRow + 1;
-        } else if (chunkRes.status === 401 || chunkRes.status === 403) {
-          return res.status(chunkRes.status).json({
-            error: 'No se tiene autorización para leer la pestaña.',
-            details: `Sheets values HTTP ${chunkRes.status}: ${chunkRes.err}`,
-            authStatus: chunkRes.status,
-          });
-        } else {
-          // Retry this window in smaller 5,000-row chunks in case payload exceeded 10MB
-          const SUB_CHUNK = 5000;
-          let subFailed = false;
-          let subReachedEnd = false;
-          for (let subStart = startRow; subStart <= endRow; subStart += SUB_CHUNK) {
-            const subEnd = Math.min(subStart + SUB_CHUNK - 1, endRow);
-            const subSize = subEnd - subStart + 1;
-            const subRes = await fetchRange(subStart, subEnd);
-            if (subRes.ok) {
-              if (subRes.values.length === 0) {
-                subReachedEnd = true;
-                break;
-              }
-              for (const row of subRes.values) {
-                allValues.push(row);
-              }
-              if (subRes.values.length < subSize - 500) {
-                subReachedEnd = true;
-                break;
-              }
-            } else {
-              if (subRes.status === 401 || subRes.status === 403) {
-                authStatus = subRes.status;
-              }
-              lastStatus = subRes.status;
-              lastDetails = `Sheets values HTTP ${subRes.status}: ${subRes.err}`;
-              subFailed = true;
-              break;
-            }
-          }
-
-          if (subFailed) {
-            failedRange = true;
-            break;
-          }
-          if (subReachedEnd) {
-            break;
-          }
-          startRow = endRow + 1;
-        }
+      if (paginated.ok) {
+        return res.json({ sheetName: title, values: paginated.values });
       }
-
-      if (!failedRange && allValues.length > 0) {
-        return res.json({ sheetName: title, values: allValues });
+      if (paginated.authStatus === 401 || paginated.authStatus === 403) {
+        return res.status(paginated.authStatus).json({
+          error: 'No se tiene autorización para leer la pestaña.',
+          details: paginated.err,
+          authStatus: paginated.authStatus,
+        });
       }
+      lastStatus = paginated.status;
+      lastDetails = paginated.err;
     }
 
-    // Fallback to gviz CSV export for this specific tab
+    // Fallback to unfiltered CSV export (/export?format=csv ignores active row filters).
+    // Only allow filter-sensitive gviz/tq as a final public unauthenticated resort.
     if (sheetId) {
       const timestamp = Date.now();
-      const csvRes = await fetch(
-        `https://docs.google.com/spreadsheets/d/${encodeURIComponent(fileId)}/gviz/tq?tqx=out:csv&tq=&gid=${encodeURIComponent(sheetId)}&_cb=${timestamp}`,
-        { headers, cache: 'no-store' }
-      );
-      if (csvRes.ok) {
-        const ct = (csvRes.headers.get('content-type') || '').toLowerCase();
-        if (!ct.includes('text/html')) {
-          const csv = await csvRes.text();
-          if (csv.trim().length > 0) {
-            return res.json({ sheetName: title, csv });
+      const csvUrls: string[] = [
+        `https://docs.google.com/spreadsheets/d/${encodeURIComponent(fileId)}/export?format=csv&id=${encodeURIComponent(fileId)}&gid=${encodeURIComponent(sheetId)}&_cb=${timestamp}`,
+      ];
+      if (!token) {
+        csvUrls.push(
+          `https://docs.google.com/spreadsheets/d/${encodeURIComponent(fileId)}/gviz/tq?tqx=out:csv&tq=&gid=${encodeURIComponent(sheetId)}&_cb=${timestamp}`
+        );
+      }
+
+      for (const csvUrl of csvUrls) {
+        const csvRes = await fetch(csvUrl, { headers, cache: 'no-store' });
+        if (csvRes.ok) {
+          const ct = (csvRes.headers.get('content-type') || '').toLowerCase();
+          if (!ct.includes('text/html')) {
+            const csv = await csvRes.text();
+            if (csv.trim().length > 0) {
+              return res.json({ sheetName: title, csv });
+            }
+          }
+        } else {
+          const errTxt = await csvRes.text().catch(() => '');
+          if (!lastDetails) {
+            lastStatus = csvRes.status;
+            lastDetails = `CSV fallback HTTP ${csvRes.status}: ${errTxt.slice(0, 220)}`;
+          }
+          if (csvRes.status === 401 || csvRes.status === 403) {
+            authStatus = authStatus || csvRes.status;
           }
         }
-      } else {
-        const errTxt = await csvRes.text().catch(() => '');
-        if (!lastDetails) {
-          lastStatus = csvRes.status;
-          lastDetails = `CSV fallback HTTP ${csvRes.status}: ${errTxt.slice(0, 220)}`;
-        }
-        if (csvRes.status === 401 || csvRes.status === 403) {
-          authStatus = authStatus || csvRes.status;
-        }
       }
-    }
-
-    if (allValues.length > 0) {
-      return res.json({ sheetName: title, values: allValues });
     }
 
     const finalStatus = authStatus || (lastStatus >= 400 && lastStatus < 600 ? lastStatus : 500);
@@ -876,27 +951,25 @@ app.get('/api/drive/download', async (req, res) => {
 
             const fetchSingleTabFallback = async (prop: any) => {
               const title = prop.title || 'Hoja';
-              const quotedTitle = `'${String(title).replace(/'/g, "''")}'`;
-              const singleRes = await fetch(
-                `https://sheets.googleapis.com/v4/spreadsheets/${fileId}/values/${encodeURIComponent(quotedTitle)}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`,
-                { headers, cache: 'no-store' }
+              const paginated = await fetchSheetTabValuesPaginated(
+                fileId,
+                title,
+                Number(prop.gridProperties?.rowCount || 0),
+                Number(prop.gridProperties?.columnCount || 0),
+                headers
               );
-              if (singleRes.ok) {
-                const singleJson = await singleRes.json();
-                if (Array.isArray(singleJson.values) && singleJson.values.length > 0) {
-                  appendValuesAsSheet(title, singleJson.values);
-                  return true;
-                }
+              if (paginated.ok && paginated.values.length > 0) {
+                appendValuesAsSheet(title, paginated.values);
+                return true;
+              }
+              if (paginated.authStatus === 401 || paginated.authStatus === 403) {
+                authStatusFromGoogle = paginated.authStatus;
                 return false;
               }
-              if (singleRes.status === 401 || singleRes.status === 403) {
-                authStatusFromGoogle = singleRes.status;
-                return false;
-              }
-              // Fallback per-tab gviz CSV export if JSON values endpoint hit payload limit
+              // Unfiltered per-tab CSV export fallback (export?format=csv ignores active filters)
               if (prop.sheetId !== undefined && prop.sheetId !== null) {
                 const csvRes = await fetch(
-                  `https://docs.google.com/spreadsheets/d/${fileId}/gviz/tq?tqx=out:csv&tq=&gid=${prop.sheetId}&_cb=${timestamp}`,
+                  `https://docs.google.com/spreadsheets/d/${fileId}/export?format=csv&id=${fileId}&gid=${prop.sheetId}&_cb=${timestamp}`,
                   { headers, cache: 'no-store' }
                 );
                 if (csvRes.ok) {
@@ -947,7 +1020,7 @@ app.get('/api/drive/download', async (req, res) => {
                 lastErrorDetails = `Sheets batchGet HTTP ${batchRes.status}: ${errTxt.slice(0, 220)}`;
                 break;
               } else {
-                // Chunk failed (e.g. >10MB JSON or complex tab): fetch each tab in this chunk individually
+                // Chunk failed (e.g. >10MB JSON or complex tab): fetch each tab in this chunk individually via paginated API
                 const errTxt = await batchRes.text().catch(() => '');
                 lastHttpStatus = batchRes.status;
                 lastErrorDetails = `Sheets batchGet HTTP ${batchRes.status}: ${errTxt.slice(0, 220)}`;
@@ -965,30 +1038,32 @@ app.get('/api/drive/download', async (req, res) => {
             }
           }
 
-          let selectedTitle = sheetsToRead[0]?.title || 'BASE';
+          let selectedProp = sheetsToRead[0];
           for (const props of sheetsToRead) {
             if (gid && String(props.sheetId) === String(gid)) {
-              selectedTitle = props.title;
+              selectedProp = props;
               break;
             }
             if (!gid && (props.title?.toUpperCase() === 'BASE' || props.title?.toUpperCase().includes('BASE'))) {
-              selectedTitle = props.title;
+              selectedProp = props;
               break;
             }
           }
+          const selectedTitle = selectedProp?.title || 'BASE';
 
-          const quotedSelectedTitle = `'${String(selectedTitle).replace(/'/g, "''")}'`;
-          const valuesRes = await fetch(
-            `https://sheets.googleapis.com/v4/spreadsheets/${fileId}/values/${encodeURIComponent(quotedSelectedTitle)}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`,
-            { headers, cache: 'no-store' }
+          const paginatedSingle = await fetchSheetTabValuesPaginated(
+            fileId,
+            selectedTitle,
+            Number(selectedProp?.gridProperties?.rowCount || 0),
+            Number(selectedProp?.gridProperties?.columnCount || 0),
+            headers
           );
 
-          if (valuesRes.ok) {
-            const valuesJson = await valuesRes.json();
-            if (valuesJson.values && Array.isArray(valuesJson.values) && valuesJson.values.length > 0) {
+          if (paginatedSingle.ok) {
+            if (paginatedSingle.values.length > 0) {
               const wb = XLSX.utils.book_new();
               const safeName = makeSafeUniqueSheetName(selectedTitle, new Set<string>());
-              const ws = XLSX.utils.aoa_to_sheet(valuesJson.values);
+              const ws = XLSX.utils.aoa_to_sheet(paginatedSingle.values);
               XLSX.utils.book_append_sheet(wb, ws, safeName);
               const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
               res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -996,11 +1071,10 @@ app.get('/api/drive/download', async (req, res) => {
               return res.send(buf);
             }
           } else {
-            const errTxt = await valuesRes.text().catch(() => '');
-            lastHttpStatus = valuesRes.status;
-            lastErrorDetails = `Sheets values HTTP ${valuesRes.status}: ${errTxt.slice(0, 220)}`;
-            if (valuesRes.status === 401 || valuesRes.status === 403) {
-              authStatusFromGoogle = valuesRes.status;
+            lastHttpStatus = paginatedSingle.status;
+            lastErrorDetails = paginatedSingle.err;
+            if (paginatedSingle.authStatus === 401 || paginatedSingle.authStatus === 403) {
+              authStatusFromGoogle = paginatedSingle.authStatus;
             }
           }
         } else {
@@ -1021,7 +1095,7 @@ app.get('/api/drive/download', async (req, res) => {
     // List of download URLs to try in order of preference (with cache-busting timestamp)
     const urlsToTry: { url: string; useAuth: boolean }[] = [];
 
-    // If token is provided, prioritize authenticated endpoints
+    // If token is provided, prioritize authenticated UNFILTERED export endpoints (never gviz/tq)
     if (token) {
       if (allSheets) {
         urlsToTry.push({
@@ -1037,23 +1111,6 @@ app.get('/api/drive/download', async (req, res) => {
           useAuth: true,
         });
       }
-
-      if (gid) {
-        urlsToTry.push({
-          url: `https://docs.google.com/spreadsheets/d/${fileId}/gviz/tq?tqx=out:csv&tq=&gid=${gid}&_cb=${timestamp}`,
-          useAuth: true,
-        });
-      }
-      if (!allSheets) {
-        urlsToTry.push({
-          url: `https://docs.google.com/spreadsheets/d/${fileId}/gviz/tq?tqx=out:csv&tq=&sheet=BASE&_cb=${timestamp}`,
-          useAuth: true,
-        });
-      }
-      urlsToTry.push({
-        url: `https://docs.google.com/spreadsheets/d/${fileId}/gviz/tq?tqx=out:csv&tq=&_cb=${timestamp}`,
-        useAuth: true,
-      });
 
       if (gid) {
         urlsToTry.push({
@@ -1082,29 +1139,13 @@ app.get('/api/drive/download', async (req, res) => {
       }
     }
 
-    // Public / Fallback endpoints with cache buster
+    // Public / Fallback endpoints: unfiltered export?format=csv / export?format=xlsx BEFORE gviz/tq
     if (allSheets) {
       urlsToTry.push({
         url: `https://docs.google.com/spreadsheets/d/${fileId}/export?format=xlsx&_cb=${timestamp}`,
         useAuth: false,
       });
     }
-    if (gid) {
-      urlsToTry.push({
-        url: `https://docs.google.com/spreadsheets/d/${fileId}/gviz/tq?tqx=out:csv&tq=&gid=${gid}&_cb=${timestamp}`,
-        useAuth: false,
-      });
-    }
-    if (!allSheets) {
-      urlsToTry.push({
-        url: `https://docs.google.com/spreadsheets/d/${fileId}/gviz/tq?tqx=out:csv&tq=&sheet=BASE&_cb=${timestamp}`,
-        useAuth: false,
-      });
-    }
-    urlsToTry.push({
-      url: `https://docs.google.com/spreadsheets/d/${fileId}/gviz/tq?tqx=out:csv&tq=&_cb=${timestamp}`,
-      useAuth: false,
-    });
     if (gid) {
       urlsToTry.push({
         url: `https://docs.google.com/spreadsheets/d/${fileId}/export?format=csv&gid=${gid}&id=${fileId}&_cb=${timestamp}`,
@@ -1125,6 +1166,24 @@ app.get('/api/drive/download', async (req, res) => {
       url: `https://drive.google.com/uc?export=download&id=${fileId}&_cb=${timestamp}`,
       useAuth: false,
     });
+    if (!token) {
+      if (gid) {
+        urlsToTry.push({
+          url: `https://docs.google.com/spreadsheets/d/${fileId}/gviz/tq?tqx=out:csv&tq=&gid=${gid}&_cb=${timestamp}`,
+          useAuth: false,
+        });
+      }
+      if (!allSheets) {
+        urlsToTry.push({
+          url: `https://docs.google.com/spreadsheets/d/${fileId}/gviz/tq?tqx=out:csv&tq=&sheet=BASE&_cb=${timestamp}`,
+          useAuth: false,
+        });
+      }
+      urlsToTry.push({
+        url: `https://docs.google.com/spreadsheets/d/${fileId}/gviz/tq?tqx=out:csv&tq=&_cb=${timestamp}`,
+        useAuth: false,
+      });
+    }
 
     for (const item of urlsToTry) {
       try {

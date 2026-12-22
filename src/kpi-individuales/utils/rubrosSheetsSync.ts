@@ -149,6 +149,9 @@ function parseSheetNumber(value: unknown): number | null {
   // Handle European vs US thousands/decimals
   const hasComma = cleaned.includes(',');
   const hasDot = cleaned.includes('.');
+  const dotCount = (cleaned.match(/\./g) || []).length;
+  const commaCount = (cleaned.match(/,/g) || []).length;
+
   if (hasComma && hasDot) {
     if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
       cleaned = cleaned.replace(/\./g, '').replace(',', '.');
@@ -157,11 +160,14 @@ function parseSheetNumber(value: unknown): number | null {
     }
   } else if (hasComma) {
     const parts = cleaned.split(',');
-    if (parts.length === 2 && parts[1].length <= 2 && parts[0].replace('-', '').length <= 3) {
+    if (commaCount === 1 && parts[1].length <= 2) {
       cleaned = cleaned.replace(',', '.');
     } else {
       cleaned = cleaned.replace(/,/g, '');
     }
+  } else if (dotCount > 1) {
+    // e.g. "54.841.000.726" or "-11.668.021" (multiple dots = thousands separators)
+    cleaned = cleaned.replace(/\./g, '');
   }
 
   cleaned = cleaned.replace(/[^\d.-]/g, '');
@@ -263,13 +269,13 @@ function classifyCreditoRowType(concepto: string): MatrizCreditoRow9Meses['rowTy
   if (n.includes('tarjeta garantizada')) {
     return 'tarjeta_garantizada';
   }
-  if (n.includes('saldo contabilidad') || n.includes('(sap)') || n.includes('saldo sap')) {
+  if (n.includes('saldo contabilidad') || n.includes('(sap)') || n.includes('saldo sap') || n.includes('contabilidad sap')) {
     return 'saldo_sap';
   }
   if (n === 'diferencia' || n.startsWith('diferencia ')) {
     return 'diferencia';
   }
-  if (n === 'subtotal' || n === 'total' || n.startsWith('subtotal ') || n === 'total final') {
+  if (n === 'subtotal' || n === 'total' || n.startsWith('subtotal ') || n === 'total final' || n === 'total sistema') {
     return 'total_sistema';
   }
   return 'detail';
@@ -287,7 +293,7 @@ function mapCreditoRowId(concepto: string, idx: number): string {
   if (n.includes('control de ingresos')) return 'partidas-control-ingresos';
   if (n === 'subtotal' || n.startsWith('subtotal ')) return 'subtotal-conciliacion';
   if (n.includes('tarjeta garantizada')) return 'tarjeta-garantizada';
-  if (n === 'total' || n === 'total final') return 'total-final';
+  if (n === 'total' || n === 'total final' || n === 'total sistema') return 'total-final';
   if (n.includes('saldo contabilidad') || n.includes('sap')) return 'saldo-contabilidad-sap';
   if (n.startsWith('diferencia')) return 'diferencia';
   return `credito-row-${idx}`;
@@ -299,23 +305,73 @@ function detectChannelKey(raw: unknown): keyof PeriodoData | null {
   if (n === 'total' || n.includes('total sistema') || n.includes('total cuentas') || n.includes('consolidado')) {
     return 'total';
   }
-  if ((n.includes('credito') && n.includes('liverpool')) || n.includes('vpl credito') || n.includes('11490009') && !n.includes('sbb')) {
+  if ((n.includes('credito') && n.includes('liverpool')) || n.includes('vpl credito') || n === 'dilisa' || (n.includes('11490009') && n.includes('110'))) {
     return 'creditoLiverpool';
   }
-  if (n.includes('visa') && (n.includes('liverpool') || n.includes('liv'))) {
+  if ((n.includes('visa') && (n.includes('liverpool') || n.includes('liv'))) || n === 'lpc' || n.includes('11490008') || n.includes('11490012')) {
     return 'visaLiverpool';
   }
-  if (n.includes('visa') && (n.includes('sbb') || n.includes('suburbia'))) {
+  if ((n.includes('visa') && (n.includes('sbb') || n.includes('suburbia'))) || n === 'sbv' || n.includes('11490006')) {
     return 'visaSbb';
   }
-  if ((n.includes('credito') && (n.includes('sbb') || n.includes('suburbia'))) || n.includes('11490011')) {
+  if ((n.includes('credito') && (n.includes('sbb') || n.includes('suburbia'))) || n === 'sbd' || n.includes('11490011') || (n.includes('11490009') && (n.includes('sbb') || n.includes('114')))) {
     return 'creditoSbb';
   }
-  if (n.includes('minipago') || n.includes('mini pago') || n.includes('consumo') || n.includes('11490013') || n.includes('11490014')) {
+  if (n.includes('minipago') || n.includes('mini pago') || n.includes('consumo') || n.includes('cobsumo') || n === 'sbcc' || n.includes('11490013') || n.includes('11490014')) {
     return 'minipagos';
   }
   return null;
 }
+
+function resolveCreditoColumnChannel(rowsToCheck: unknown[][], colIdx: number): keyof PeriodoData | null {
+  const cellValues = rowsToCheck.map((r) => normalizeText(r?.[colIdx])).filter(Boolean);
+  if (cellValues.length === 0) return null;
+  const combined = cellValues.join(' ');
+
+  // 1. Explicit TOTAL text anywhere in header stack for this column
+  if (cellValues.some((v) => v === 'total' || v.startsWith('total ') || v.includes('total sistema') || v.includes('consolidado'))) {
+    return 'total';
+  }
+
+  // 2. Explicit channel / society text across the stack (avoids 11490009 ambiguity between SOC 110 & SOC 114)
+  if ((combined.includes('credito') && combined.includes('liverpool')) || combined.includes('dilisa') || (combined.includes('soc 110') && combined.includes('11490009'))) {
+    return 'creditoLiverpool';
+  }
+  if ((combined.includes('visa') && (combined.includes('liverpool') || combined.includes('liv'))) || /\blpc\b/.test(combined) || combined.includes('11490008') || combined.includes('11490012')) {
+    return 'visaLiverpool';
+  }
+  if ((combined.includes('visa') && (combined.includes('sbb') || combined.includes('suburbia'))) || /\bsbv\b/.test(combined) || combined.includes('11490006')) {
+    return 'visaSbb';
+  }
+  if ((combined.includes('credito') && (combined.includes('sbb') || combined.includes('suburbia'))) || /\bsbd\b/.test(combined) || combined.includes('11490011') || (combined.includes('soc 114') && combined.includes('11490009'))) {
+    return 'creditoSbb';
+  }
+  if (combined.includes('minipago') || combined.includes('mini pago') || combined.includes('consumo') || combined.includes('cobsumo') || /\bsbcc\b/.test(combined) || combined.includes('11490013') || combined.includes('11490014')) {
+    return 'minipagos';
+  }
+
+  // 3. Fallback single-cell detector
+  for (const v of cellValues) {
+    const ch = detectChannelKey(v);
+    if (ch) return ch;
+  }
+  return null;
+}
+
+const KNOWN_CREDITO_CONCEPT_TOKENS = [
+  'saldo de credito',
+  'saldo credito',
+  'reject re-entry',
+  'reject reentry',
+  'warehoused',
+  'estacionamiento',
+  'entradas y salidas',
+  'partidas en conciliacion',
+  'tarjeta garantizada',
+  'saldo contabilidad',
+  'diferencia',
+  'subtotal',
+];
 
 export function parseCreditoMatrix(matrix: unknown[][], sheetTitle: string): CarteraCreditoSheetData {
   const cleanRows = (matrix || []).filter((r) => Array.isArray(r) && r.some((c) => String(c ?? '').trim() !== ''));
@@ -330,7 +386,7 @@ export function parseCreditoMatrix(matrix: unknown[][], sheetTitle: string): Car
   const kpisByMonth: Record<string, number> = {};
   const availableYearsSet = new Set<string>();
 
-  // Scan metadata / years / umbral KPI blocks anywhere in the sheet
+  // Scan metadata / years / explicit umbral blocks if present
   for (let r = 0; r < cleanRows.length; r++) {
     const row = cleanRows[r];
     for (let c = 0; c < row.length; c++) {
@@ -339,7 +395,7 @@ export function parseCreditoMatrix(matrix: unknown[][], sheetTitle: string): Car
       if (!norm) continue;
 
       const yearMatches = cellStr.match(/\b(202[0-9])\b/g);
-      if (yearMatches && r < 12) {
+      if (yearMatches && r < 15) {
         yearMatches.forEach((y) => availableYearsSet.add(y));
       }
 
@@ -360,7 +416,7 @@ export function parseCreditoMatrix(matrix: unknown[][], sheetTitle: string): Car
       } else if ((norm === 'sociedad' || norm === 'sociedad:') && c + 1 < row.length) {
         const val = nextNonEmpty();
         if (val && val.length > 2) sociedad = val.toUpperCase();
-      } else if (norm.includes('promedio a') || norm === 'promedio acumulado' || norm === 'promedio') {
+      } else if (norm.includes('promedio a') || norm === 'promedio acumulado') {
         for (let k = c + 1; k < Math.min(row.length, c + 4); k++) {
           const num = parseSheetNumber(row[k]);
           if (num !== null && Math.abs(num) > 100) {
@@ -388,22 +444,23 @@ export function parseCreditoMatrix(matrix: unknown[][], sheetTitle: string): Car
     }
   }
 
-  // Try Layout A: Horizontal Matrix (months across header columns)
+  // Try Layout A: Horizontal Matrix (months across header columns, either at start or at TOTAL column of each block)
   let monthHeaderRowIdx = -1;
-  let bestMonthCount = 0;
-  for (let r = 0; r < Math.min(cleanRows.length, 15); r++) {
-    let count = 0;
+  let bestMonthScore = -1;
+  for (let r = 0; r < Math.min(cleanRows.length, 40); r++) {
     const seen = new Set<MesKey>();
+    let channelHits = 0;
     for (let c = 0; c < cleanRows[r].length; c++) {
       const m = normalizeMonthKey(cleanRows[r][c]);
-      if (m && !seen.has(m)) {
-        seen.add(m);
-        count++;
-      }
+      if (m) seen.add(m);
+      if (detectChannelKey(cleanRows[r][c])) channelHits++;
     }
-    if (count > bestMonthCount) {
-      bestMonthCount = count;
-      monthHeaderRowIdx = r;
+    if (seen.size > 0) {
+      const score = seen.size * 10 + channelHits;
+      if (score > bestMonthScore) {
+        bestMonthScore = score;
+        monthHeaderRowIdx = r;
+      }
     }
   }
 
@@ -411,130 +468,171 @@ export function parseCreditoMatrix(matrix: unknown[][], sheetTitle: string): Car
   const monthColumnMap = new Map<number, { month: MesKey; channel: keyof PeriodoData }>();
   let conceptColIdx = 0;
 
-  if (monthHeaderRowIdx >= 0 && bestMonthCount >= 1) {
-    // Check if there is a channel/product header row above or below monthHeaderRowIdx
-    const candidateHeaderRows = [
+  if (monthHeaderRowIdx >= 0) {
+    // Collect candidate header rows around monthHeaderRowIdx (handles 4-row institutional stack: Channel / SOC / Account / Razon Social)
+    const candidateHeaderRowIdxs = [
       monthHeaderRowIdx - 1,
       monthHeaderRowIdx,
       monthHeaderRowIdx + 1,
       monthHeaderRowIdx + 2,
+      monthHeaderRowIdx + 3,
     ].filter((idx) => idx >= 0 && idx < cleanRows.length);
+    const candidateHeaderRows = candidateHeaderRowIdxs.map((idx) => cleanRows[idx]);
 
-    // Find concept column
-    for (const rIdx of candidateHeaderRows) {
-      for (let c = 0; c < cleanRows[rIdx].length; c++) {
-        const norm = normalizeText(cleanRows[rIdx][c]);
-        if (norm.includes('concepto') || norm.includes('rubro') || norm.includes('descripcion')) {
-          conceptColIdx = c;
-          break;
+    // Locate conceptColIdx reliably: first scan data rows below header for known Cartera de Credito concept labels
+    let bestConceptCol = -1;
+    let bestConceptHits = 0;
+    for (let c = 0; c < Math.min(5, maxCols); c++) {
+      let hits = 0;
+      for (let r = monthHeaderRowIdx + 1; r < Math.min(cleanRows.length, monthHeaderRowIdx + 35); r++) {
+        const norm = normalizeText(cleanRows[r]?.[c]);
+        if (!norm) continue;
+        if (KNOWN_CREDITO_CONCEPT_TOKENS.some((tok) => norm.includes(tok))) {
+          hits++;
         }
+      }
+      if (hits > bestConceptHits) {
+        bestConceptHits = hits;
+        bestConceptCol = c;
       }
     }
 
-    // Fill-forward months across monthHeaderRowIdx (handles merged cells in Google Sheets)
-    const monthRow = cleanRows[monthHeaderRowIdx];
-    const colMonths: (MesKey | null)[] = new Array(maxCols).fill(null);
-    let lastMonth: MesKey | null = null;
-
-    // Check if row above monthHeaderRowIdx or below has channels so we know how far merged month spans
-    for (let c = conceptColIdx + 1; c < maxCols; c++) {
-      const m = normalizeMonthKey(monthRow[c]);
-      if (m) {
-        lastMonth = m;
-        colMonths[c] = m;
-      } else if (lastMonth) {
-        // Only fill-forward if one of the adjacent header rows has a channel/total text in col c
-        const hasChannelText = candidateHeaderRows.some((rIdx) => {
-          if (rIdx === monthHeaderRowIdx) return false;
-          const val = normalizeText(cleanRows[rIdx]?.[c]);
-          return Boolean(detectChannelKey(val));
-        });
-        // Or if monthRow has merged empty gaps between consecutive months and channel row is above monthRow
-        const prevRowChannel = monthHeaderRowIdx > 0 ? detectChannelKey(cleanRows[monthHeaderRowIdx - 1]?.[c]) : null;
-        const nextRowChannel = monthHeaderRowIdx + 1 < cleanRows.length ? detectChannelKey(cleanRows[monthHeaderRowIdx + 1]?.[c]) : null;
-        if (hasChannelText || prevRowChannel || nextRowChannel) {
-          colMonths[c] = lastMonth;
-        } else {
-          // Check if next non-empty cell in monthRow is another month; if cells in between contain numbers in data rows, belong to lastMonth
-          const normCell = normalizeText(monthRow[c]);
-          if (!normCell && (normCell.includes('umbral') === false)) {
-            const hasNumericBelow = cleanRows
-              .slice(monthHeaderRowIdx + 1, Math.min(cleanRows.length, monthHeaderRowIdx + 10))
-              .some((dr) => parseSheetNumber(dr[c]) !== null);
-            const isRightMetaCol = candidateHeaderRows.some((rIdx) =>
-              normalizeText(cleanRows[rIdx]?.[c]).includes('umbral') ||
-              normalizeText(cleanRows[rIdx]?.[c]).includes('kpi')
-            );
-            if (hasNumericBelow && !isRightMetaCol) {
-              colMonths[c] = lastMonth;
-            }
+    if (bestConceptCol >= 0) {
+      conceptColIdx = bestConceptCol;
+    } else {
+      for (const hRow of candidateHeaderRows) {
+        for (let c = 0; c < Math.min(5, hRow.length); c++) {
+          const norm = normalizeText(hRow[c]);
+          if (norm.includes('concepto') || norm.includes('rubro') || norm.includes('descripcion')) {
+            conceptColIdx = c;
+            break;
           }
         }
       }
     }
 
-    // Assign channels per month column
+    // Detect all month anchors in monthHeaderRowIdx strictly to the right of conceptColIdx
+    const monthRow = cleanRows[monthHeaderRowIdx];
+    const monthAnchors: { col: number; month: MesKey }[] = [];
     for (let c = conceptColIdx + 1; c < maxCols; c++) {
-      const m = colMonths[c];
-      if (!m) continue;
-      let detectedChannel: keyof PeriodoData | null = null;
-      for (const rIdx of candidateHeaderRows) {
-        if (rIdx === monthHeaderRowIdx) continue;
-        detectedChannel = detectChannelKey(cleanRows[rIdx]?.[c]);
-        if (detectedChannel) break;
+      const m = normalizeMonthKey(monthRow[c]);
+      if (m) {
+        monthAnchors.push({ col: c, month: m });
       }
-      if (!detectedChannel) {
-        // Count how many columns belong to this month
-        const sameMonthCols = colMonths.filter((cm) => cm === m).length;
-        if (sameMonthCols === 1) {
-          detectedChannel = 'total';
-        } else {
-          // Infer standard 6-column order: creditoLiverpool, visaLiverpool, visaSbb, creditoSbb, minipagos, total
-          const offset = colMonths.slice(0, c + 1).filter((cm) => cm === m).length - 1;
-          const order: (keyof PeriodoData)[] = [
-            'creditoLiverpool',
-            'visaLiverpool',
-            'visaSbb',
-            'creditoSbb',
-            'minipagos',
-            'total',
-          ];
-          detectedChannel = order[offset] || 'total';
+    }
+
+    const colChannels: (keyof PeriodoData | null)[] = new Array(maxCols).fill(null);
+    for (let c = conceptColIdx + 1; c < maxCols; c++) {
+      colChannels[c] = resolveCreditoColumnChannel(candidateHeaderRows, c);
+    }
+
+    const order: (keyof PeriodoData)[] = [
+      'creditoLiverpool',
+      'visaLiverpool',
+      'visaSbb',
+      'creditoSbb',
+      'minipagos',
+      'total',
+    ];
+
+    if (monthAnchors.length > 0) {
+      const firstAnchor = monthAnchors[0];
+      const hasChannelLeftOfFirstAnchor = Array.from(
+        { length: Math.max(0, firstAnchor.col - (conceptColIdx + 1)) },
+        (_, idx) => conceptColIdx + 1 + idx
+      ).some((c) => colChannels[c] !== null && colChannels[c] !== 'total');
+
+      const isRightAnchored = colChannels[firstAnchor.col] === 'total' || hasChannelLeftOfFirstAnchor;
+
+      if (isRightAnchored) {
+        // Each month anchor marks the rightmost (TOTAL) column of its block; columns to its left belong to that month
+        for (let i = 0; i < monthAnchors.length; i++) {
+          const anchor = monthAnchors[i];
+          const blockStart = i === 0 ? conceptColIdx + 1 : monthAnchors[i - 1].col + 1;
+          const blockEnd = anchor.col;
+          const blockLen = blockEnd - blockStart + 1;
+
+          for (let c = blockStart; c <= blockEnd; c++) {
+            let ch = colChannels[c];
+            if (c === blockEnd && !ch) {
+              ch = 'total';
+            } else if (!ch) {
+              if (blockLen === 1) {
+                ch = 'total';
+              } else {
+                const offset = c - blockStart;
+                ch = order[offset] || 'total';
+              }
+            }
+            monthColumnMap.set(c, { month: anchor.month, channel: ch });
+          }
+        }
+      } else {
+        // Left-anchored / merged cells: month anchor starts at the leftmost column of its block and fills right until next anchor
+        for (let i = 0; i < monthAnchors.length; i++) {
+          const anchor = monthAnchors[i];
+          const nextStart = i + 1 < monthAnchors.length ? monthAnchors[i + 1].col : maxCols;
+
+          let blockEnd = anchor.col;
+          for (let c = anchor.col + 1; c < nextStart; c++) {
+            const hasChan = colChannels[c] !== null;
+            const hasNumericBelow = cleanRows
+              .slice(monthHeaderRowIdx + 1, Math.min(cleanRows.length, monthHeaderRowIdx + 15))
+              .some((dr) => parseSheetNumber(dr[c]) !== null);
+            const isRightMetaCol = candidateHeaderRows.some(
+              (hr) => normalizeText(hr?.[c]).includes('umbral') || normalizeText(hr?.[c]).includes('kpi')
+            );
+            if (!hasChan && (!hasNumericBelow || isRightMetaCol)) {
+              break;
+            }
+            blockEnd = c;
+          }
+
+          const blockLen = blockEnd - anchor.col + 1;
+          for (let c = anchor.col; c <= blockEnd; c++) {
+            let ch = colChannels[c];
+            if (!ch) {
+              if (blockLen === 1) {
+                ch = 'total';
+              } else {
+                const offset = c - anchor.col;
+                ch = order[offset] || 'total';
+              }
+            }
+            monthColumnMap.set(c, { month: anchor.month, channel: ch });
+          }
         }
       }
-      monthColumnMap.set(c, { month: m, channel: detectedChannel });
     }
 
-    // Determine first data row after header rows
-    let dataStartRow = monthHeaderRowIdx + 1;
-    while (dataStartRow < cleanRows.length) {
-      const row = cleanRows[dataStartRow];
-      const conceptVal = String(row[conceptColIdx] ?? '').trim();
-      const normConcept = normalizeText(conceptVal);
-      const isSubHeader =
-        !conceptVal ||
-        normConcept === 'concepto' ||
-        normConcept === 'concepto / rubro' ||
-        normConcept.startsWith('soc ') ||
-        normConcept.includes('distribuidora') ||
-        normConcept.includes('servicios liverpool') ||
-        /^\d{6,}/.test(normConcept) ||
-        Boolean(detectChannelKey(row[conceptColIdx + 1]));
-      if (isSubHeader && dataStartRow <= monthHeaderRowIdx + 4) {
-        dataStartRow++;
-      } else {
-        break;
-      }
-    }
-
-    for (let r = dataStartRow; r < cleanRows.length; r++) {
+    // Parse data rows cleanly (skipping sub-header rows where conceptColIdx is blank or institutional labels)
+    for (let r = monthHeaderRowIdx + 1; r < cleanRows.length; r++) {
       const row = cleanRows[r];
       const concepto = String(row[conceptColIdx] ?? '').trim();
       if (!concepto) continue;
       const normConcept = normalizeText(concepto);
 
-      // Check if this row is KPI Determinación or Umbral row below the table
-      if (normConcept.includes('determinacion') && normConcept.includes('kpi') || normConcept === 'kpi' || normConcept === 'kpi mensual') {
+      // Skip institutional sub-header text if any appears in conceptColIdx
+      if (
+        normConcept === 'concepto' ||
+        normConcept === 'concepto / rubro' ||
+        normConcept.startsWith('soc ') ||
+        /^\d{6,}/.test(normConcept) ||
+        normConcept === 'dilisa' ||
+        normConcept === 'lpc' ||
+        normConcept === 'sbv' ||
+        normConcept === 'sbd' ||
+        normConcept === 'sbcc'
+      ) {
+        continue;
+      }
+
+      // Check if this row is KPI Mensual / KPI Determinación
+      if (
+        (normConcept.includes('determinacion') && normConcept.includes('kpi')) ||
+        normConcept === 'kpi' ||
+        normConcept === 'kpi mensual'
+      ) {
         monthColumnMap.forEach(({ month, channel }, colIdx) => {
           if (channel === 'total') {
             const v = parseSheetNumber(row[colIdx]);
@@ -592,6 +690,15 @@ export function parseCreditoMatrix(matrix: unknown[][], sheetTitle: string): Car
         rowType: classifyCreditoRowType(concepto),
         periods,
       });
+    }
+
+    // In Excel/Sheets, "Partidas en Conciliación" often appears right AFTER its detail rows;
+    // reposition it immediately BEFORE the first detail row so the expandable [v]/[^] tree works naturally.
+    const partidasIdx = parsedRows.findIndex((r) => r.rowType === 'partidas_header');
+    const firstDetailIdx = parsedRows.findIndex((r) => r.rowType === 'detail');
+    if (partidasIdx > firstDetailIdx && firstDetailIdx >= 0) {
+      const [partidasRowItem] = parsedRows.splice(partidasIdx, 1);
+      parsedRows.splice(firstDetailIdx, 0, partidasRowItem);
     }
   } else {
     // Try Layout B: Vertical/Long Table (MES / PERIODO + CONCEPTO + channels/TOTAL)
@@ -671,19 +778,19 @@ export function parseCreditoMatrix(matrix: unknown[][], sheetTitle: string): Car
     }
   }
 
-  // Compute availableMonths
+  // Compute availableMonths (only months with real non-zero figures or KPI)
   const availableMonths = ALL_MONTHS_ORDER.filter((m) =>
     parsedRows.some((row) => {
       const p = row.periods[m];
       return (
-        typeof p.total === 'number' ||
-        typeof p.creditoLiverpool === 'number' ||
-        typeof p.visaLiverpool === 'number'
+        (typeof p.total === 'number' && p.total !== 0) ||
+        (typeof p.creditoLiverpool === 'number' && p.creditoLiverpool !== 0) ||
+        (typeof p.visaLiverpool === 'number' && p.visaLiverpool !== 0)
       );
     })
   );
 
-  // Build partidasConciliacionByMonth and ensure kpisByMonth + umbralInfo have consistent fallbacks
+  // Build partidasConciliacionByMonth while keeping the saved Umbral metrics intact unless explicitly in the sheet
   const partidasRow =
     parsedRows.find((r) => r.rowType === 'partidas_header') ||
     parsedRows.find((r) => r.id === 'partidas-conciliacion');
@@ -695,23 +802,12 @@ export function parseCreditoMatrix(matrix: unknown[][], sheetTitle: string): Car
     }
   });
 
-  if (promedioAcumulado === 0 && availableMonths.length > 0) {
-    const vals = availableMonths
-      .map((m) => partidasConciliacionByMonth[m])
-      .filter((v): v is number => typeof v === 'number');
-    if (vals.length > 0) {
-      promedioAcumulado = Math.abs(vals.reduce((a, b) => a + b, 0) / vals.length);
-    }
-  }
-  if (umbralDefinido === 0 && promedioAcumulado > 0) {
-    umbralDefinido = -Math.abs(promedioAcumulado * (1 + umbralPct / 100));
-  }
-
+  const fallbackUmbralRef = umbralDefinido !== 0 ? umbralDefinido : -16463628;
   availableMonths.forEach((m) => {
     if (kpisByMonth[m] === undefined) {
       const partVal = partidasConciliacionByMonth[m];
-      if (typeof partVal === 'number' && umbralDefinido !== 0) {
-        kpisByMonth[m] = Math.abs(partVal) <= Math.abs(umbralDefinido) ? 2.0 : 1.5;
+      if (typeof partVal === 'number') {
+        kpisByMonth[m] = Math.abs(partVal) <= Math.abs(fallbackUmbralRef) ? 2.0 : 1.5;
       } else {
         kpisByMonth[m] = 2.0;
       }
@@ -1948,7 +2044,17 @@ export async function syncOperativosFromGoogleSheets(accessToken?: string): Prom
             return;
           }
           const tabJson = await tabRes.json();
-          sheetMatrices[key] = Array.isArray(tabJson.values) ? tabJson.values : [];
+          if (Array.isArray(tabJson.values)) {
+            sheetMatrices[key] = tabJson.values;
+          } else if (typeof tabJson.csv === 'string' && tabJson.csv.trim().length > 0) {
+            const csvWb = XLSX.read(tabJson.csv, { type: 'string' });
+            const firstWs = csvWb.Sheets[csvWb.SheetNames[0]];
+            sheetMatrices[key] = firstWs
+              ? (XLSX.utils.sheet_to_json(firstWs, { header: 1, defval: '' }) as unknown[][])
+              : [];
+          } else {
+            sheetMatrices[key] = [];
+          }
         })
       );
     }

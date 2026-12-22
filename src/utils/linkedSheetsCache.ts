@@ -33,6 +33,7 @@ export interface CachedSheetDataset<T> {
   records: T[];
   sheetName: string;
   syncedAt: string;
+  schemaVersion?: number;
 }
 
 export interface CuentasMayorCachedDataset extends CachedSheetDataset<RawCuentasMayorRecord> {
@@ -49,7 +50,13 @@ export interface SinglePayloadCachedDataset<T> {
   schemaVersion?: number;
 }
 
-const LIGADO_CACHE_SCHEMA_VERSION = 3;
+const DATASET_CACHE_SCHEMA_VERSION = 2;
+const SINGLE_PAYLOAD_SCHEMA_VERSIONS: Record<'credito' | 'proveedores' | 'ligado' | 'mercaderias', number> = {
+  credito: 3,
+  proveedores: 2,
+  ligado: 4,
+  mercaderias: 2,
+};
 
 const memoryCache: {
   asociados?: CachedSheetDataset<AsociadoRecord>;
@@ -89,6 +96,7 @@ export async function saveCachedAsociados(
     records,
     sheetName,
     syncedAt: new Date().toISOString(),
+    schemaVersion: DATASET_CACHE_SCHEMA_VERSION,
   };
   memoryCache.asociados = entry;
 
@@ -114,7 +122,11 @@ export async function saveCachedAsociados(
 }
 
 export async function loadCachedAsociados(): Promise<CachedSheetDataset<AsociadoRecord> | null> {
-  if (memoryCache.asociados && memoryCache.asociados.records.length > 0) {
+  if (
+    memoryCache.asociados &&
+    memoryCache.asociados.records.length > 0 &&
+    memoryCache.asociados.schemaVersion === DATASET_CACHE_SCHEMA_VERSION
+  ) {
     return memoryCache.asociados;
   }
   try {
@@ -127,13 +139,16 @@ export async function loadCachedAsociados(): Promise<CachedSheetDataset<Asociado
         resolve((req.result as CachedSheetDataset<AsociadoRecord> | undefined) || null);
       req.onerror = () => reject(req.error);
     });
-    if (res && res.records?.length > 0) {
+    if (res && res.records?.length > 0 && res.schemaVersion === DATASET_CACHE_SCHEMA_VERSION) {
       memoryCache.asociados = res;
       return res;
     }
     return null;
   } catch {
-    return memoryCache.asociados || null;
+    if (memoryCache.asociados?.schemaVersion === DATASET_CACHE_SCHEMA_VERSION) {
+      return memoryCache.asociados;
+    }
+    return null;
   }
 }
 
@@ -146,6 +161,7 @@ export async function saveCachedInterempresas(
     records,
     sheetName,
     syncedAt: new Date().toISOString(),
+    schemaVersion: DATASET_CACHE_SCHEMA_VERSION,
   };
   memoryCache.interempresas = entry;
 
@@ -171,7 +187,11 @@ export async function saveCachedInterempresas(
 }
 
 export async function loadCachedInterempresas(): Promise<CachedSheetDataset<IntercoRecord> | null> {
-  if (memoryCache.interempresas && memoryCache.interempresas.records.length > 0) {
+  if (
+    memoryCache.interempresas &&
+    memoryCache.interempresas.records.length > 0 &&
+    memoryCache.interempresas.schemaVersion === DATASET_CACHE_SCHEMA_VERSION
+  ) {
     return memoryCache.interempresas;
   }
   try {
@@ -184,13 +204,16 @@ export async function loadCachedInterempresas(): Promise<CachedSheetDataset<Inte
         resolve((req.result as CachedSheetDataset<IntercoRecord> | undefined) || null);
       req.onerror = () => reject(req.error);
     });
-    if (res && res.records?.length > 0) {
+    if (res && res.records?.length > 0 && res.schemaVersion === DATASET_CACHE_SCHEMA_VERSION) {
       memoryCache.interempresas = res;
       return res;
     }
     return null;
   } catch {
-    return memoryCache.interempresas || null;
+    if (memoryCache.interempresas?.schemaVersion === DATASET_CACHE_SCHEMA_VERSION) {
+      return memoryCache.interempresas;
+    }
+    return null;
   }
 }
 
@@ -203,6 +226,7 @@ export async function saveCachedImss(
     records,
     sheetName,
     syncedAt: new Date().toISOString(),
+    schemaVersion: DATASET_CACHE_SCHEMA_VERSION,
   };
   memoryCache.imss = entry;
 
@@ -228,7 +252,11 @@ export async function saveCachedImss(
 }
 
 export async function loadCachedImss(): Promise<CachedSheetDataset<SocRecord> | null> {
-  if (memoryCache.imss && memoryCache.imss.records.length > 0) {
+  if (
+    memoryCache.imss &&
+    memoryCache.imss.records.length > 0 &&
+    memoryCache.imss.schemaVersion === DATASET_CACHE_SCHEMA_VERSION
+  ) {
     return memoryCache.imss;
   }
   try {
@@ -241,13 +269,16 @@ export async function loadCachedImss(): Promise<CachedSheetDataset<SocRecord> | 
         resolve((req.result as CachedSheetDataset<SocRecord> | undefined) || null);
       req.onerror = () => reject(req.error);
     });
-    if (res && res.records?.length > 0) {
+    if (res && res.records?.length > 0 && res.schemaVersion === DATASET_CACHE_SCHEMA_VERSION) {
       memoryCache.imss = res;
       return res;
     }
     return null;
   } catch {
-    return memoryCache.imss || null;
+    if (memoryCache.imss?.schemaVersion === DATASET_CACHE_SCHEMA_VERSION) {
+      return memoryCache.imss;
+    }
+    return null;
   }
 }
 
@@ -266,6 +297,7 @@ export async function saveCachedCuentasMayor(
     records,
     sheetName,
     syncedAt,
+    schemaVersion: DATASET_CACHE_SCHEMA_VERSION,
     activeMapping: extra?.activeMapping,
     sheetsData: extra?.sheetsData,
     sheetNames: extra?.sheetNames,
@@ -278,6 +310,7 @@ export async function saveCachedCuentasMayor(
     records,
     sheetName,
     syncedAt,
+    schemaVersion: DATASET_CACHE_SCHEMA_VERSION,
     activeMapping: extra?.activeMapping,
     sheetNames: extra?.sheetNames,
   };
@@ -304,7 +337,11 @@ export async function saveCachedCuentasMayor(
 }
 
 export async function loadCachedCuentasMayor(): Promise<CuentasMayorCachedDataset | null> {
-  if (memoryCache.cuentasMayor && memoryCache.cuentasMayor.records.length > 0) {
+  if (
+    memoryCache.cuentasMayor &&
+    memoryCache.cuentasMayor.records.length > 0 &&
+    memoryCache.cuentasMayor.schemaVersion === DATASET_CACHE_SCHEMA_VERSION
+  ) {
     return memoryCache.cuentasMayor;
   }
   try {
@@ -317,13 +354,16 @@ export async function loadCachedCuentasMayor(): Promise<CuentasMayorCachedDatase
         resolve((req.result as CuentasMayorCachedDataset | undefined) || null);
       req.onerror = () => reject(req.error);
     });
-    if (res && res.records?.length > 0) {
+    if (res && res.records?.length > 0 && res.schemaVersion === DATASET_CACHE_SCHEMA_VERSION) {
       memoryCache.cuentasMayor = res;
       return res;
     }
     return null;
   } catch {
-    return memoryCache.cuentasMayor || null;
+    if (memoryCache.cuentasMayor?.schemaVersion === DATASET_CACHE_SCHEMA_VERSION) {
+      return memoryCache.cuentasMayor;
+    }
+    return null;
   }
 }
 
@@ -337,7 +377,7 @@ async function saveSinglePayloadCache<T>(
     data,
     sheetName,
     syncedAt: new Date().toISOString(),
-    ...(key === 'ligado' ? { schemaVersion: LIGADO_CACHE_SCHEMA_VERSION } : {}),
+    schemaVersion: SINGLE_PAYLOAD_SCHEMA_VERSIONS[key],
   };
   (memoryCache as Record<string, unknown>)[key] = entry;
 
@@ -365,9 +405,10 @@ async function saveSinglePayloadCache<T>(
 async function loadSinglePayloadCache<T>(
   key: 'credito' | 'proveedores' | 'ligado' | 'mercaderias'
 ): Promise<SinglePayloadCachedDataset<T> | null> {
+  const expectedVersion = SINGLE_PAYLOAD_SCHEMA_VERSIONS[key];
   const mem = (memoryCache as Record<string, SinglePayloadCachedDataset<T> | undefined>)[key];
   if (mem && mem.data) {
-    if (key === 'ligado' && mem.schemaVersion !== LIGADO_CACHE_SCHEMA_VERSION) {
+    if (mem.schemaVersion !== expectedVersion) {
       return null;
     }
     return mem;
@@ -383,7 +424,7 @@ async function loadSinglePayloadCache<T>(
       req.onerror = () => reject(req.error);
     });
     if (res && res.data) {
-      if (key === 'ligado' && res.schemaVersion !== LIGADO_CACHE_SCHEMA_VERSION) {
+      if (res.schemaVersion !== expectedVersion) {
         return null;
       }
       (memoryCache as Record<string, unknown>)[key] = res;
@@ -391,7 +432,7 @@ async function loadSinglePayloadCache<T>(
     }
     return null;
   } catch {
-    if (key === 'ligado' && mem?.schemaVersion !== LIGADO_CACHE_SCHEMA_VERSION) {
+    if (mem?.schemaVersion !== expectedVersion) {
       return null;
     }
     return mem || null;
