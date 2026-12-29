@@ -197,7 +197,7 @@ export const ContralorGeneralTable: React.FC<ContralorGeneralTableProps> = ({
       { sociedades: 0, asociados: 0, importe: 0, partidas: 0 }
     );
 
-    const kpiItems = sortedSummaries.filter(s => (s.kpiProm || 0) > 0);
+    const kpiItems = sortedSummaries.filter(s => typeof s.kpiProm === 'number' && !isNaN(s.kpiProm));
     const totalKpiWeighted = kpiItems.reduce((acc, s) => acc + (s.kpiProm || 0) * (s.partidas || 1), 0);
     const totalKpiWeight = kpiItems.reduce((acc, s) => acc + (s.partidas || 1), 0);
     const globalKpiProm = totalKpiWeight > 0 ? Number((totalKpiWeighted / totalKpiWeight).toFixed(1)) : 0;

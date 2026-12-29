@@ -289,7 +289,7 @@ export default function App() {
     let sum = 0;
     let count = 0;
     targetRecords.forEach((r) => {
-      if (typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal) && r.promedioFinal > 0) {
+      if (r.hasPromedioFinal !== false && typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal) && r.promedioFinal >= 0) {
         sum += r.promedioFinal;
         count++;
       }

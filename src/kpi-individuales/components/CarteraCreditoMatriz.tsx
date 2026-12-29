@@ -126,7 +126,9 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
     [availableMonthsSet]
   );
 
-  const defaultMonth: MesKey = activeAvailableMonths[activeAvailableMonths.length - 1] || 'septiembre';
+  const defaultMonth: MesKey = activeAvailableMonths.includes('enero')
+    ? 'enero'
+    : activeAvailableMonths[0] || 'enero';
 
   // Modo de periodo actual, controlado por prop o estado interno
   const [internalPeriod, setInternalPeriod] = useState<CarteraPeriodMode>(defaultMonth);
@@ -212,14 +214,14 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
     if (currentPeriod === 'todos') return 'TODOS LOS PERIODOS (ACUMULADO)';
     const match = periodosList.find((p) => p.id === currentPeriod);
     if (match) return match.label.toUpperCase();
-    return 'SEPTIEMBRE';
+    return 'ENERO';
   }, [currentPeriod, periodosList]);
 
   const periodoDisplayLabel = useMemo(() => {
     if (currentPeriod === 'todos') return 'Todos los periodos (acumulado)';
     const match = periodosList.find((p) => p.id === currentPeriod);
     if (match) return match.label;
-    return 'Septiembre';
+    return 'Enero';
   }, [currentPeriod, periodosList]);
 
   // Configuración de columnas según el periodo activo (mes individual o todos disponibles)
@@ -252,8 +254,18 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
     diciembre: false,
   });
 
+  // Ref del contenedor con scroll para reiniciar desplazamiento horizontal al reagrupar columnas
+  const tableContainerRef = useRef<HTMLDivElement>(null);
+
   // Verificar si todas las columnas del modo actual están agrupadas (ocultas)
   const areAllColumnsGrouped = periodConfigs.every((p) => !expandedColumns[p.key]);
+  const hasAnyExpandedColumn = !areAllColumnsGrouped;
+
+  useEffect(() => {
+    if (areAllColumnsGrouped && tableContainerRef.current) {
+      tableContainerRef.current.scrollLeft = 0;
+    }
+  }, [areAllColumnsGrouped, currentPeriod]);
 
   const toggleColumnsGrouping = () => {
     const nextState = areAllColumnsGrouped;
@@ -277,10 +289,31 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
     setIsGrouped((prev) => !prev);
   };
 
-  // Filtrar renglones según estado de agrupación
-  const displayedRows: MatrizCreditoRow9Meses[] = isGrouped 
-    ? activeRows.filter((r) => r.rowType !== 'detail')
-    : activeRows;
+  // Filtrar renglones según estado de agrupación (solo tipos válidos renderizados para mantener rowSpan exacto)
+  const validRows = useMemo(
+    () =>
+      activeRows.filter(
+        (r) =>
+          r.rowType === 'sistema_credito' ||
+          r.rowType === 'partidas_header' ||
+          r.rowType === 'detail' ||
+          r.rowType === 'total_sistema' ||
+          r.rowType === 'tarjeta_garantizada' ||
+          r.rowType === 'saldo_sap' ||
+          r.rowType === 'diferencia'
+      ),
+    [activeRows]
+  );
+
+  const displayedRows: MatrizCreditoRow9Meses[] = isGrouped
+    ? validRows.filter((r) => r.rowType !== 'detail')
+    : validRows;
+
+  // Clave estructural de la tabla: fuerza un remount limpio al agrupar/desagrupar renglones o columnas
+  // evitando residuos visuales de rowSpan/colSpan en el navegador a la derecha de UMBRAL DEFINIDO.
+  const tableLayoutKey = `${currentPeriod}-${isGrouped ? 'g' : 'u'}-${periodConfigs
+    .map((p) => (expandedColumns[p.key] ? '1' : '0'))
+    .join('')}`;
 
   const handleExportPdf = () => {
     exportCarteraCreditoPdf({
@@ -518,19 +551,25 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
       {/* ----------------------------------------------------------------------- */}
       {/* Tabla Matriz Multiperiodo Unificada con Inmovilizador en T             */}
       {/* ----------------------------------------------------------------------- */}
-      <div className="overflow-auto max-h-[660px] xl:max-h-[720px] rounded-xl border-2 border-[#8A185B]/30 shadow-md bg-white relative scrollbar-thin scrollbar-thumb-pink-300 scrollbar-track-pink-50 isolate w-fit max-w-full">
-        <table className={`text-left border-separate border-spacing-0 text-xs sm:text-sm ${
-          periodConfigs.length === 1
-            ? (expandedColumns[periodConfigs[0].key] ? 'min-w-[1550px]' : 'w-auto')
-            : (areAllColumnsGrouped ? 'min-w-[2450px]' : 'min-w-[4200px]')
-        }`}>
+      <div
+        ref={tableContainerRef}
+        className="overflow-auto max-h-[660px] xl:max-h-[720px] rounded-xl border-2 border-[#8A185B]/30 shadow-md bg-white relative scrollbar-thin scrollbar-thumb-pink-300 scrollbar-track-pink-50 isolate w-fit max-w-full"
+      >
+        <table
+          key={tableLayoutKey}
+          className={`text-left border-separate border-spacing-0 text-xs sm:text-sm ${
+            periodConfigs.length === 1
+              ? (expandedColumns[periodConfigs[0].key] ? 'min-w-[1550px]' : 'w-auto')
+              : (areAllColumnsGrouped ? 'min-w-[2450px]' : 'min-w-[4200px]')
+          }`}
+        >
           {/* Encabezado multinivel institucional Liverpool con Inmovilizador en T */}
           <thead className="sticky top-0 z-30 shadow-xs">
             {/* Nivel 1: Producto / Canal + Periodo */}
             <tr className="bg-[#8A185B] text-white text-[11px] sm:text-xs uppercase tracking-wider font-black h-[44px]">
               <th 
                 scope="col" 
-                rowSpan={4} 
+                rowSpan={hasAnyExpandedColumn ? 4 : 2} 
                 className="sticky top-0 left-0 z-40 py-2.5 px-3 text-left font-black text-white bg-[#8A185B] border-r-2 border-[#661144] border-b-2 border-[#E86C1D] align-middle w-[370px] min-w-[370px] max-w-[370px] whitespace-nowrap shadow-[3px_3px_6px_rgba(0,0,0,0.18)]"
               >
                 <div className="flex items-center gap-1.5">
@@ -545,25 +584,26 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
                   <React.Fragment key={`th-n1-${p.key}`}>
                     {isExpanded && (
                       <>
-                        <th scope="col" className="sticky top-0 z-30 py-2.5 px-3 text-center font-black bg-[#8A185B] border-r border-pink-400/30 border-b border-pink-400/40 whitespace-nowrap">
+                        <th key={`th-n1-cl-${p.key}`} scope="col" className="sticky top-0 z-30 py-2.5 px-3 text-center font-black bg-[#8A185B] border-r border-pink-400/30 border-b border-pink-400/40 whitespace-nowrap">
                           CREDITO LIVERPOOL
                         </th>
-                        <th scope="col" className="sticky top-0 z-30 py-2.5 px-3 text-center font-black bg-[#8A185B] border-r border-pink-400/30 border-b border-pink-400/40 whitespace-nowrap">
+                        <th key={`th-n1-vl-${p.key}`} scope="col" className="sticky top-0 z-30 py-2.5 px-3 text-center font-black bg-[#8A185B] border-r border-pink-400/30 border-b border-pink-400/40 whitespace-nowrap">
                           VISA LIVERPOOL
                         </th>
-                        <th scope="col" className="sticky top-0 z-30 py-2.5 px-3 text-center font-black bg-[#8A185B] border-r border-pink-400/30 border-b border-pink-400/40 whitespace-nowrap">
+                        <th key={`th-n1-vs-${p.key}`} scope="col" className="sticky top-0 z-30 py-2.5 px-3 text-center font-black bg-[#8A185B] border-r border-pink-400/30 border-b border-pink-400/40 whitespace-nowrap">
                           VISA SBB
                         </th>
-                        <th scope="col" className="sticky top-0 z-30 py-2.5 px-3 text-center font-black bg-[#8A185B] border-r border-pink-400/30 border-b border-pink-400/40 whitespace-nowrap">
+                        <th key={`th-n1-cs-${p.key}`} scope="col" className="sticky top-0 z-30 py-2.5 px-3 text-center font-black bg-[#8A185B] border-r border-pink-400/30 border-b border-pink-400/40 whitespace-nowrap">
                           CREDITO SBB
                         </th>
-                        <th scope="col" className="sticky top-0 z-30 py-2.5 px-3 text-center font-black bg-[#8A185B] border-r border-pink-400/30 border-b border-pink-400/40 whitespace-nowrap">
+                        <th key={`th-n1-mp-${p.key}`} scope="col" className="sticky top-0 z-30 py-2.5 px-3 text-center font-black bg-[#8A185B] border-r border-pink-400/30 border-b border-pink-400/40 whitespace-nowrap">
                           <div>CREDITO AL CONSUMO</div>
                           <div className="text-[10px] text-pink-200 normal-case font-semibold">Minipagos</div>
                         </th>
                       </>
                     )}
                     <th 
+                      key={`th-n1-tot-${p.key}`}
                       scope="col" 
                       className={`sticky top-0 z-30 py-2 px-3 text-center font-black text-white bg-[#7D1A56] uppercase tracking-wider border-r-2 border-pink-400/40 border-b border-pink-300/30 whitespace-nowrap ${
                         !isExpanded ? 'w-[200px] min-w-[190px] max-w-[220px]' : 'w-[190px] min-w-[180px]'
@@ -588,7 +628,7 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
               {/* Columna UMBRAL DEFINIDO */}
               <th 
                 scope="col" 
-                rowSpan={4} 
+                rowSpan={hasAnyExpandedColumn ? 4 : 2} 
                 className="sticky top-0 z-30 py-3 px-4 text-center font-black text-white bg-[#661144] border-l-2 border-pink-400/40 border-b-2 border-[#E86C1D] align-middle w-[380px] min-w-[380px] max-w-[380px]"
               >
                 <div className="text-sm sm:text-base font-black tracking-wider uppercase">
@@ -605,26 +645,27 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
                   <React.Fragment key={`th-n2-${p.key}`}>
                     {isExpanded && (
                       <>
-                        <th scope="col" className="sticky top-[44px] z-30 py-1.5 px-3 text-center bg-[#7D1A56] border-r border-pink-300/20 border-b border-pink-400/30 whitespace-nowrap text-[14px]">
+                        <th key={`th-n2-cl-${p.key}`} scope="col" className="sticky top-[44px] z-30 py-1.5 px-3 text-center bg-[#7D1A56] border-r border-pink-300/20 border-b border-pink-400/30 whitespace-nowrap text-[14px]">
                           SOC 110
                         </th>
-                        <th scope="col" className="sticky top-[44px] z-30 py-1.5 px-3 text-center bg-[#7D1A56] border-r border-pink-300/20 border-b border-pink-400/30 whitespace-nowrap text-[14px]">
+                        <th key={`th-n2-vl-${p.key}`} scope="col" className="sticky top-[44px] z-30 py-1.5 px-3 text-center bg-[#7D1A56] border-r border-pink-300/20 border-b border-pink-400/30 whitespace-nowrap text-[14px]">
                           SOC 111
                         </th>
-                        <th scope="col" className="sticky top-[44px] z-30 py-1.5 px-3 text-center bg-[#7D1A56] border-r border-pink-300/20 border-b border-pink-400/30 whitespace-nowrap text-[14px]">
+                        <th key={`th-n2-vs-${p.key}`} scope="col" className="sticky top-[44px] z-30 py-1.5 px-3 text-center bg-[#7D1A56] border-r border-pink-300/20 border-b border-pink-400/30 whitespace-nowrap text-[14px]">
                           SOC 111
                         </th>
-                        <th scope="col" className="sticky top-[44px] z-30 py-1.5 px-3 text-center bg-[#7D1A56] border-r border-pink-300/20 border-b border-pink-400/30 whitespace-nowrap text-[14px]">
+                        <th key={`th-n2-cs-${p.key}`} scope="col" className="sticky top-[44px] z-30 py-1.5 px-3 text-center bg-[#7D1A56] border-r border-pink-300/20 border-b border-pink-400/30 whitespace-nowrap text-[14px]">
                           SOC 114
                         </th>
-                        <th scope="col" className="sticky top-[44px] z-30 py-1.5 px-3 text-center bg-[#7D1A56] border-r border-pink-300/20 border-b border-pink-400/30 whitespace-nowrap text-[14px]">
+                        <th key={`th-n2-mp-${p.key}`} scope="col" className="sticky top-[44px] z-30 py-1.5 px-3 text-center bg-[#7D1A56] border-r border-pink-300/20 border-b border-pink-400/30 whitespace-nowrap text-[14px]">
                           SOC 114
                         </th>
                       </>
                     )}
                     <th 
+                      key={`th-n2-tot-${p.key}`}
                       scope="col" 
-                      rowSpan={3} 
+                      rowSpan={hasAnyExpandedColumn ? 3 : 1} 
                       className={`sticky top-[44px] z-30 py-3 px-3.5 text-center font-black text-white bg-[#800040] border-b-2 border-[#E86C1D] align-middle border-r-2 border-[#600030] whitespace-nowrap ${
                         !isExpanded ? 'w-[200px] min-w-[190px] max-w-[220px]' : 'w-[190px] min-w-[180px]'
                       }`}
@@ -636,59 +677,63 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
               })}
             </tr>
 
-            {/* Nivel 3: Cuentas Contables */}
-            <tr className="bg-[#9D0050] text-pink-100 text-[13.5px] font-mono font-bold h-[28px]">
-              {periodConfigs.map((p) => {
-                const isExpanded = expandedColumns[p.key];
-                if (!isExpanded) return null;
-                return (
-                  <React.Fragment key={`th-n3-${p.key}`}>
-                    <th scope="col" className="sticky top-[78px] z-30 py-1 px-3 text-center bg-[#9D0050] border-r border-pink-300/20 border-b border-pink-400/20 whitespace-nowrap text-[13.5px]">
-                      11490009
-                    </th>
-                    <th scope="col" className="sticky top-[78px] z-30 py-1 px-3 text-center bg-[#9D0050] border-r border-pink-300/20 border-b border-pink-400/20 whitespace-nowrap text-[13.5px]">
-                      11490008,11490012
-                    </th>
-                    <th scope="col" className="sticky top-[78px] z-30 py-1 px-3 text-center bg-[#9D0050] border-r border-pink-300/20 border-b border-pink-400/20 whitespace-nowrap text-[13.5px]">
-                      11490006
-                    </th>
-                    <th scope="col" className="sticky top-[78px] z-30 py-1 px-3 text-center bg-[#9D0050] border-r border-pink-300/20 border-b border-pink-400/20 whitespace-nowrap text-[13.5px]">
-                      11490009
-                    </th>
-                    <th scope="col" className="sticky top-[78px] z-30 py-1 px-3 text-center bg-[#9D0050] border-r border-pink-300/20 border-b border-pink-400/20 whitespace-nowrap text-[13.5px]">
-                      11490013
-                    </th>
-                  </React.Fragment>
-                );
-              })}
-            </tr>
+            {hasAnyExpandedColumn && (
+              <>
+                {/* Nivel 3: Cuentas Contables */}
+                <tr className="bg-[#9D0050] text-pink-100 text-[13.5px] font-mono font-bold h-[28px]">
+                  {periodConfigs.map((p) => {
+                    const isExpanded = expandedColumns[p.key];
+                    if (!isExpanded) return null;
+                    return (
+                      <React.Fragment key={`th-n3-${p.key}`}>
+                        <th key={`th-n3-cl-${p.key}`} scope="col" className="sticky top-[78px] z-30 py-1 px-3 text-center bg-[#9D0050] border-r border-pink-300/20 border-b border-pink-400/20 whitespace-nowrap text-[13.5px]">
+                          11490009
+                        </th>
+                        <th key={`th-n3-vl-${p.key}`} scope="col" className="sticky top-[78px] z-30 py-1 px-3 text-center bg-[#9D0050] border-r border-pink-300/20 border-b border-pink-400/20 whitespace-nowrap text-[13.5px]">
+                          11490008,11490012
+                        </th>
+                        <th key={`th-n3-vs-${p.key}`} scope="col" className="sticky top-[78px] z-30 py-1 px-3 text-center bg-[#9D0050] border-r border-pink-300/20 border-b border-pink-400/20 whitespace-nowrap text-[13.5px]">
+                          11490006
+                        </th>
+                        <th key={`th-n3-cs-${p.key}`} scope="col" className="sticky top-[78px] z-30 py-1 px-3 text-center bg-[#9D0050] border-r border-pink-300/20 border-b border-pink-400/20 whitespace-nowrap text-[13.5px]">
+                          11490009
+                        </th>
+                        <th key={`th-n3-mp-${p.key}`} scope="col" className="sticky top-[78px] z-30 py-1 px-3 text-center bg-[#9D0050] border-r border-pink-300/20 border-b border-pink-400/20 whitespace-nowrap text-[13.5px]">
+                          11490013
+                        </th>
+                      </React.Fragment>
+                    );
+                  })}
+                </tr>
 
-            {/* Nivel 4: Razón Social */}
-            <tr className="bg-[#870044] text-white text-[10.5px] sm:text-[11px] font-semibold h-[38px]">
-              {periodConfigs.map((p) => {
-                const isExpanded = expandedColumns[p.key];
-                if (!isExpanded) return null;
-                return (
-                  <React.Fragment key={`th-n4-${p.key}`}>
-                    <th scope="col" className="sticky top-[106px] z-30 py-2 px-3 text-center bg-[#870044] border-r border-pink-300/20 border-b-2 border-[#E86C1D] leading-tight shadow-[0_3px_5px_-1px_rgba(0,0,0,0.15)] whitespace-nowrap">
-                      Distribuidora Liverpool, S.A. De C.V.
-                    </th>
-                    <th scope="col" className="sticky top-[106px] z-30 py-2 px-3 text-center bg-[#870044] border-r border-pink-300/20 border-b-2 border-[#E86C1D] leading-tight shadow-[0_3px_5px_-1px_rgba(0,0,0,0.15)] whitespace-nowrap">
-                      Servicios Liverpool, S.A. De C.V.
-                    </th>
-                    <th scope="col" className="sticky top-[106px] z-30 py-2 px-3 text-center bg-[#870044] border-r border-pink-300/20 border-b-2 border-[#E86C1D] leading-tight shadow-[0_3px_5px_-1px_rgba(0,0,0,0.15)] whitespace-nowrap">
-                      Servicios Liverpool, S.A. De C.V.
-                    </th>
-                    <th scope="col" className="sticky top-[106px] z-30 py-2 px-3 text-center bg-[#870044] border-r border-pink-300/20 border-b-2 border-[#E86C1D] leading-tight shadow-[0_3px_5px_-1px_rgba(0,0,0,0.15)] whitespace-nowrap">
-                      Servicios Suburbia, S. De R.L. De C.V.
-                    </th>
-                    <th scope="col" className="sticky top-[106px] z-30 py-2 px-3 text-center bg-[#870044] border-r border-pink-300/20 border-b-2 border-[#E86C1D] leading-tight shadow-[0_3px_5px_-1px_rgba(0,0,0,0.15)] whitespace-nowrap">
-                      Servicios Suburbia, S. De R.L. De C.V.
-                    </th>
-                  </React.Fragment>
-                );
-              })}
-            </tr>
+                {/* Nivel 4: Razón Social */}
+                <tr className="bg-[#870044] text-white text-[10.5px] sm:text-[11px] font-semibold h-[38px]">
+                  {periodConfigs.map((p) => {
+                    const isExpanded = expandedColumns[p.key];
+                    if (!isExpanded) return null;
+                    return (
+                      <React.Fragment key={`th-n4-${p.key}`}>
+                        <th key={`th-n4-cl-${p.key}`} scope="col" className="sticky top-[106px] z-30 py-2 px-3 text-center bg-[#870044] border-r border-pink-300/20 border-b-2 border-[#E86C1D] leading-tight shadow-[0_3px_5px_-1px_rgba(0,0,0,0.15)] whitespace-nowrap">
+                          Distribuidora Liverpool, S.A. De C.V.
+                        </th>
+                        <th key={`th-n4-vl-${p.key}`} scope="col" className="sticky top-[106px] z-30 py-2 px-3 text-center bg-[#870044] border-r border-pink-300/20 border-b-2 border-[#E86C1D] leading-tight shadow-[0_3px_5px_-1px_rgba(0,0,0,0.15)] whitespace-nowrap">
+                          Servicios Liverpool, S.A. De C.V.
+                        </th>
+                        <th key={`th-n4-vs-${p.key}`} scope="col" className="sticky top-[106px] z-30 py-2 px-3 text-center bg-[#870044] border-r border-pink-300/20 border-b-2 border-[#E86C1D] leading-tight shadow-[0_3px_5px_-1px_rgba(0,0,0,0.15)] whitespace-nowrap">
+                          Servicios Liverpool, S.A. De C.V.
+                        </th>
+                        <th key={`th-n4-cs-${p.key}`} scope="col" className="sticky top-[106px] z-30 py-2 px-3 text-center bg-[#870044] border-r border-pink-300/20 border-b-2 border-[#E86C1D] leading-tight shadow-[0_3px_5px_-1px_rgba(0,0,0,0.15)] whitespace-nowrap">
+                          Servicios Suburbia, S. De R.L. De C.V.
+                        </th>
+                        <th key={`th-n4-mp-${p.key}`} scope="col" className="sticky top-[106px] z-30 py-2 px-3 text-center bg-[#870044] border-r border-pink-300/20 border-b-2 border-[#E86C1D] leading-tight shadow-[0_3px_5px_-1px_rgba(0,0,0,0.15)] whitespace-nowrap">
+                          Servicios Suburbia, S. De R.L. De C.V.
+                        </th>
+                      </React.Fragment>
+                    );
+                  })}
+                </tr>
+              </>
+            )}
           </thead>
 
           {/* Cuerpo de la tabla con los conceptos de conciliación */}
@@ -725,33 +770,36 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
                 });
 
                 return (
-                  <React.Fragment key={`cells-${row.id}-${pKey}`}>
+                  <React.Fragment key={`cells-${row.id}-${idx}-${pKey}`}>
                     {isExpanded && (
                       <>
-                        <td className="py-2.5 px-3 text-right font-mono">
+                        <td key={`td-cl-${row.id}-${idx}-${pKey}`} className="py-2.5 px-3 text-right font-mono">
                           {renderCellContent(data.creditoLiverpool)}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono">
+                        <td key={`td-vl-${row.id}-${idx}-${pKey}`} className="py-2.5 px-3 text-right font-mono">
                           {renderCellContent(data.visaLiverpool)}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono">
+                        <td key={`td-vs-${row.id}-${idx}-${pKey}`} className="py-2.5 px-3 text-right font-mono">
                           {renderCellContent(data.visaSbb)}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono">
+                        <td key={`td-cs-${row.id}-${idx}-${pKey}`} className="py-2.5 px-3 text-right font-mono">
                           {renderCellContent(data.creditoSbb)}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono">
+                        <td key={`td-mp-${row.id}-${idx}-${pKey}`} className="py-2.5 px-3 text-right font-mono">
                           {renderCellContent(data.minipagos)}
                         </td>
                       </>
                     )}
-                    <td className={`py-2.5 px-3.5 text-right font-mono border-l whitespace-nowrap ${
-                      !isExpanded ? 'w-[200px] min-w-[190px] max-w-[220px]' : 'w-[190px] min-w-[180px]'
-                    } ${
-                      isDetailRow 
-                        ? 'font-semibold bg-slate-50/70 border-slate-200/60' 
-                        : 'font-black bg-pink-200/80 border-pink-300/60'
-                    } ${totalRes.isNegative ? 'text-red-600 font-bold' : isDetailRow ? 'text-slate-900' : 'text-slate-950'} border-r border-slate-300/50`}>
+                    <td
+                      key={`td-tot-${row.id}-${idx}-${pKey}`}
+                      className={`py-2.5 px-3.5 text-right font-mono border-l whitespace-nowrap ${
+                        !isExpanded ? 'w-[200px] min-w-[190px] max-w-[220px]' : 'w-[190px] min-w-[180px]'
+                      } ${
+                        isDetailRow 
+                          ? 'font-semibold bg-slate-50/70 border-slate-200/60' 
+                          : 'font-black bg-pink-200/80 border-pink-300/60'
+                      } ${totalRes.isNegative ? 'text-red-600 font-bold' : isDetailRow ? 'text-slate-900' : 'text-slate-950'} border-r border-slate-300/50`}
+                    >
                       {totalRes.formatted}
                     </td>
                   </React.Fragment>
@@ -785,47 +833,47 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
                 return (
                   <td 
                     rowSpan={displayedRows.length} 
-                    className="p-3 bg-pink-50/40 border-l-2 border-pink-300 align-top w-[380px] min-w-[380px] max-w-[380px]"
+                    className="p-3 bg-pink-50/40 border-l-2 border-pink-300 align-top w-[380px] min-w-[380px] max-w-[380px] overflow-hidden"
                   >
-                    <div className="sticky top-20 space-y-3.5">
+                    <div className="sticky top-20 space-y-3.5 min-w-0">
                       {/* Tarjeta 1: Cálculo Umbral */}
-                      <div className="bg-white rounded-2xl border border-pink-200/90 shadow-xs p-4 space-y-3">
-                        <div className="text-[16px] font-black uppercase text-[#8A185B] tracking-wide border-b border-pink-100/80 pb-2">
+                      <div className="bg-white rounded-2xl border border-pink-200/90 shadow-xs p-4 space-y-3 overflow-hidden">
+                        <div className="text-[15px] font-black uppercase text-[#8A185B] tracking-wide border-b border-pink-100/80 pb-2">
                           <span>PARTIDAS EN CONCILIACIÓN</span>
                         </div>
 
-                        <div className="space-y-2.5 text-[17px]">
-                          <div className="flex items-center justify-between gap-2 whitespace-nowrap">
-                            <span className="text-slate-600 font-medium text-[17px]">Promedio a {yearLabel}:</span>
-                            <span className="font-mono font-bold text-slate-800 text-[17px]">{resAcumulado.formatted}</span>
+                        <div className="space-y-2.5 text-[15px]">
+                          <div className="flex items-center justify-between gap-2 min-w-0">
+                            <span className="text-slate-600 font-medium text-[15px]">Promedio a {yearLabel}:</span>
+                            <span className="font-mono font-bold text-slate-800 text-[15px] shrink-0 whitespace-nowrap">{resAcumulado.formatted}</span>
                           </div>
-                          <div className="flex items-center justify-between gap-2 whitespace-nowrap">
-                            <span className="text-slate-600 font-medium text-[17px]">Umbral {umbralPctVal.toFixed(0)}%:</span>
-                            <span className="font-mono font-bold text-slate-800 text-[17px]">{umbralPctVal.toFixed(1)}%</span>
+                          <div className="flex items-center justify-between gap-2 min-w-0">
+                            <span className="text-slate-600 font-medium text-[15px]">Umbral {umbralPctVal.toFixed(0)}%:</span>
+                            <span className="font-mono font-bold text-slate-800 text-[15px] shrink-0 whitespace-nowrap">{umbralPctVal.toFixed(1)}%</span>
                           </div>
-                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 whitespace-nowrap">
-                            <span className="text-slate-800 font-bold text-[17px]">Umbral Definido {yearLabel}:</span>
-                            <span className="font-mono font-black text-red-600 text-[18px]">{resUmbralDefinido.formatted}</span>
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 min-w-0">
+                            <span className="text-slate-800 font-bold text-[15px]">Umbral Definido {yearLabel}:</span>
+                            <span className="font-mono font-black text-red-600 text-[16px] shrink-0 whitespace-nowrap">{resUmbralDefinido.formatted}</span>
                           </div>
                         </div>
                       </div>
 
                       {/* Tarjeta 2: Determinación de KPI */}
-                      <div className="bg-white rounded-2xl border border-pink-200/90 shadow-xs p-4 space-y-3">
-                        <div className="text-[16px] font-black uppercase text-[#8A185B] tracking-wide border-b border-pink-100/80 pb-2">
+                      <div className="bg-white rounded-2xl border border-pink-200/90 shadow-xs p-4 space-y-3 overflow-hidden">
+                        <div className="text-[15px] font-black uppercase text-[#8A185B] tracking-wide border-b border-pink-100/80 pb-2">
                           <span>DETERMINACIÓN DE KPI</span>
                         </div>
 
-                        <div className="space-y-3 text-[17px]">
-                          <div className="flex items-center justify-between gap-2 whitespace-nowrap">
-                            <span className="text-slate-600 font-medium text-[17px]">Partidas en conciliación:</span>
-                            <span className="font-mono font-bold text-red-600 text-[17px]">{resPartidasKpi.formatted}</span>
+                        <div className="space-y-3 text-[15px]">
+                          <div className="flex items-center justify-between gap-2 min-w-0">
+                            <span className="text-slate-600 font-medium text-[15px]">Partidas en conciliación:</span>
+                            <span className="font-mono font-bold text-red-600 text-[15px] shrink-0 whitespace-nowrap">{resPartidasKpi.formatted}</span>
                           </div>
 
-                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 whitespace-nowrap">
-                            <span className="text-slate-800 font-bold text-[17px]">Determinación KPI:</span>
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 min-w-0">
+                            <span className="text-slate-800 font-bold text-[15px]">Determinación KPI:</span>
                             <span 
-                              className={`inline-flex items-center px-4 py-1 rounded-lg font-black text-[17px] shadow-2xs ${
+                              className={`inline-flex items-center px-4 py-1 rounded-lg font-black text-[16px] shadow-2xs shrink-0 whitespace-nowrap ${
                                 activeKpi >= 2.0 
                                   ? 'bg-[#EFA900] text-slate-900' 
                                   : 'bg-red-500 text-white'
@@ -895,7 +943,7 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
               // 1. SALDO DE CRÉDITO (Fila destacada en rosa claro)
               if (row.rowType === 'sistema_credito') {
                 return (
-                  <tr key={row.id} className="bg-pink-100/90 hover:bg-pink-100 text-slate-950 font-black border-y-2 border-pink-300 transition-colors">
+                  <tr key={`${row.id}-${idx}`} className="bg-pink-100/90 hover:bg-pink-100 text-slate-950 font-black border-y-2 border-pink-300 transition-colors">
                     <td className="sticky left-0 z-20 w-[370px] min-w-[370px] max-w-[370px] py-2.5 px-3.5 font-black uppercase text-slate-950 text-xs sm:text-sm bg-pink-100 border-r-2 border-[#8A185B]/40 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.12)] whitespace-nowrap">
                       {row.concepto}
                     </td>
@@ -908,7 +956,7 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
               // 2. PARTIDAS EN CONCILIACIÓN (Fila de agrupación con botón de desglose)
               if (row.rowType === 'partidas_header') {
                 return (
-                  <tr key={row.id} className="bg-pink-50 hover:bg-pink-100/70 text-slate-900 font-black border-b-2 border-pink-200 transition-colors">
+                  <tr key={`${row.id}-${idx}`} className="bg-pink-50 hover:bg-pink-100/70 text-slate-900 font-black border-b-2 border-pink-200 transition-colors">
                     <td className="sticky left-0 z-20 w-[370px] min-w-[370px] max-w-[370px] py-2.5 px-3.5 font-black text-slate-900 text-xs sm:text-sm bg-pink-50 border-r-2 border-[#8A185B]/40 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.12)] whitespace-nowrap">
                       <div className="flex items-center justify-between gap-2">
                         <span className="uppercase tracking-wide">{row.concepto}</span>
@@ -938,7 +986,7 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
                 const partidaComment = getPartidaComment(row);
                 return (
                   <tr 
-                    key={row.id} 
+                    key={`${row.id}-${idx}`} 
                     className="hover:bg-pink-50/50 transition-colors bg-white group/detailrow"
                   >
                     <td 
@@ -978,7 +1026,7 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
               // 4. SUBTOTAL / TOTAL (Fila rosa claro)
               if (row.rowType === 'total_sistema') {
                 return (
-                  <tr key={row.id} className="bg-pink-100/70 hover:bg-pink-100 text-slate-950 font-black border-t-2 border-pink-300 transition-colors">
+                  <tr key={`${row.id}-${idx}`} className="bg-pink-100/70 hover:bg-pink-100 text-slate-950 font-black border-t-2 border-pink-300 transition-colors">
                     <td className="sticky left-0 z-20 w-[370px] min-w-[370px] max-w-[370px] py-2.5 px-3.5 font-black uppercase text-slate-950 text-xs sm:text-sm bg-pink-100 border-r-2 border-[#8A185B]/40 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.12)] whitespace-nowrap">
                       {row.concepto}
                     </td>
@@ -991,7 +1039,7 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
               // 5. TARJETA GARANTIZADA (Fila entre Subtotal y Total)
               if (row.rowType === 'tarjeta_garantizada') {
                 return (
-                  <tr key={row.id} className="bg-white hover:bg-pink-50/70 text-slate-950 font-black border-t border-pink-200 transition-colors">
+                  <tr key={`${row.id}-${idx}`} className="bg-white hover:bg-pink-50/70 text-slate-950 font-black border-t border-pink-200 transition-colors">
                     <td className="sticky left-0 z-20 w-[370px] min-w-[370px] max-w-[370px] py-2.5 px-3.5 font-black uppercase text-slate-950 text-xs sm:text-sm bg-white group-hover/detailrow:bg-pink-50 border-r-2 border-[#8A185B]/30 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.12)] whitespace-nowrap">
                       {row.concepto}
                     </td>
@@ -1004,7 +1052,7 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
               // 6. SALDO CONTABILIDAD (SAP) (Fila rosa claro)
               if (row.rowType === 'saldo_sap') {
                 return (
-                  <tr key={row.id} className="bg-pink-100/90 hover:bg-pink-100 text-slate-950 font-black border-t border-pink-300 transition-colors">
+                  <tr key={`${row.id}-${idx}`} className="bg-pink-100/90 hover:bg-pink-100 text-slate-950 font-black border-t border-pink-300 transition-colors">
                     <td className="sticky left-0 z-20 w-[370px] min-w-[370px] max-w-[370px] py-2.5 px-3.5 font-black uppercase text-slate-950 text-xs sm:text-sm bg-pink-100 border-r-2 border-[#8A185B]/40 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.12)] whitespace-nowrap">
                       {row.concepto}
                     </td>
@@ -1017,7 +1065,7 @@ export const CarteraCreditoMatriz: React.FC<CarteraCreditoMatrizProps> = ({
               // 7. DIFERENCIA (Fila blanca con doble línea inferior)
               if (row.rowType === 'diferencia') {
                 return (
-                  <tr key={row.id} className="bg-white font-black text-slate-900 border-b-4 border-double border-slate-900 transition-colors">
+                  <tr key={`${row.id}-${idx}`} className="bg-white font-black text-slate-900 border-b-4 border-double border-slate-900 transition-colors">
                     <td className="sticky left-0 z-20 w-[370px] min-w-[370px] max-w-[370px] py-2.5 px-3.5 font-black uppercase text-slate-950 text-xs sm:text-sm bg-white border-r-2 border-[#8A185B]/40 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.12)] whitespace-nowrap">
                       {row.concepto}
                     </td>

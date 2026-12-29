@@ -724,11 +724,12 @@ export const ConcIngMercaderiasReport: React.FC<ConcIngMercaderiasReportProps> =
 
             {/* Menú Desplegable flotante de Periodo */}
             {isTopPeriodoOpen && (
-              <div className="absolute right-0 sm:right-auto sm:left-0 top-full mt-1.5 w-80 sm:w-96 bg-white border border-pink-200 rounded-2xl shadow-2xl z-50 p-2.5 space-y-1.5 text-xs animate-in fade-in zoom-in-95 duration-150 max-h-80 overflow-y-auto">
-                <div className="bg-[#8A185B] text-white font-black text-xs uppercase tracking-wider py-1.5 px-3 rounded-xl text-center shadow-xs sticky top-0 z-10">
-                  FILTRAR POR PERIODO
+              <div className="absolute right-0 sm:right-auto sm:left-0 top-full mt-1.5 w-80 sm:w-96 bg-white border border-pink-200 rounded-2xl shadow-2xl z-50 p-2.5 space-y-1.5 text-xs animate-in fade-in zoom-in-95 duration-150">
+                <div className="bg-[#8A185B] text-white font-black text-xs uppercase tracking-wider py-1.5 px-3 rounded-xl flex items-center justify-between shadow-xs">
+                  <span>FILTRAR POR PERIODO</span>
+                  <span className="text-[10px] font-medium lowercase text-pink-100">selección múltiple</span>
                 </div>
-                <div className="space-y-1 pt-0.5">
+                <div className="space-y-1 pt-0.5 max-h-64 overflow-y-auto pr-0.5">
                   {PERIODOS_MERCADERIAS.map((p) => {
                     const isDisabled = !p.hasData;
                     const isSelected =
@@ -745,8 +746,22 @@ export const ConcIngMercaderiasReport: React.FC<ConcIngMercaderiasReportProps> =
                         onClick={(e) => {
                           if (isDisabled) return;
                           e.stopPropagation();
-                          setSelectedPeriodos([p.id]);
-                          setIsTopPeriodoOpen(false);
+                          if (p.id === 'todos') {
+                            setSelectedPeriodos(['todos']);
+                            return;
+                          }
+                          const availableIds = activeBlocks.filter((b) => b.rows.length > 0).map((b) => b.periodo);
+                          setSelectedPeriodos((prev) => {
+                            const withoutAll = prev.filter((id) => id !== 'todos');
+                            const next = withoutAll.includes(p.id)
+                              ? withoutAll.filter((id) => id !== p.id)
+                              : [...withoutAll, p.id];
+                            if (next.length === 0) return ['todos'];
+                            if (availableIds.length > 0 && availableIds.every((id) => next.includes(id))) {
+                              return ['todos'];
+                            }
+                            return next;
+                          });
                         }}
                         className={`w-full text-left p-2 rounded-xl border flex items-center justify-between transition-colors ${
                           isDisabled
@@ -788,6 +803,22 @@ export const ConcIngMercaderiasReport: React.FC<ConcIngMercaderiasReportProps> =
                       </button>
                     );
                   })}
+                </div>
+                <div className="flex justify-between items-center pt-2 pb-0.5 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPeriodos(['todos'])}
+                    className="text-[11px] text-slate-600 hover:text-[#8A185B] underline font-semibold cursor-pointer"
+                  >
+                    Restablecer a Acumulado
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsTopPeriodoOpen(false)}
+                    className="bg-[#8A185B] hover:bg-[#721049] text-white font-extrabold text-xs px-4 py-1.5 rounded-xl shadow-xs transition-colors cursor-pointer"
+                  >
+                    Listo
+                  </button>
                 </div>
               </div>
             )}

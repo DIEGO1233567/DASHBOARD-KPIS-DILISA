@@ -49,10 +49,10 @@ export const PeriodDropdown: React.FC<PeriodDropdownProps> = ({
       else if (q === 'Q4') q4++;
 
       // Also check direct numeric quarter columns if present
-      if (typeof r.q1 === 'number' && r.q1 > 0 && q !== 'Q1') q1++;
-      if (typeof r.q2 === 'number' && r.q2 > 0 && q !== 'Q2') q2++;
-      if (typeof r.q3 === 'number' && r.q3 > 0 && q !== 'Q3') q3++;
-      if (typeof r.q4 === 'number' && r.q4 > 0 && q !== 'Q4') q4++;
+      if (typeof r.q1 === 'number' && !isNaN(r.q1) && r.q1 >= 0 && q !== 'Q1') q1++;
+      if (typeof r.q2 === 'number' && !isNaN(r.q2) && r.q2 >= 0 && q !== 'Q2') q2++;
+      if (typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 >= 0 && q !== 'Q3') q3++;
+      if (typeof r.q4 === 'number' && !isNaN(r.q4) && r.q4 >= 0 && q !== 'Q4') q4++;
     }
 
     return { total, q1, q2, q3, q4 };

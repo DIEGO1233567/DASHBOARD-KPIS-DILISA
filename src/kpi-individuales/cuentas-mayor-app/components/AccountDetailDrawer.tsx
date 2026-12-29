@@ -141,7 +141,7 @@ export const AccountDetailDrawer: React.FC<AccountDetailDrawerProps> = ({
       'Antigüedad': r.antiguedad,
       'Partidas': formatPartidasString(r.partidas),
       [`Importe ${inThousands ? '($k MXN)' : '($ MXN)'}`]: formatAccountingString(r.sumaTotal, { inThousands }),
-      'Calificación': r.calificacion || '',
+      'Calificación': typeof r.calificacion === 'number' && !isNaN(r.calificacion) ? r.calificacion : '',
     }));
 
     const ws = XLSX.utils.json_to_sheet(rows.length > 0 ? rows : [{

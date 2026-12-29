@@ -168,10 +168,103 @@ export const BuscadorAsociadoTable: React.FC<BuscadorAsociadoTableProps> = ({ re
     selectedAntiguedad.length > 0
   );
 
-  // Extract unique Sociedades for MultiSelectDropdown
+  const getRecordYearStr = (r: AsociadoRecord): string => {
+    let year = r.ejercicio;
+    if (!year && r.rawExcelRow && typeof r.rawExcelRow === 'object') {
+      const y = r.rawExcelRow['Ejercicio'] || r.rawExcelRow['Año'] || r.rawExcelRow['AÑO'] || r.rawExcelRow['EJERCICIO'];
+      if (y && !isNaN(Number(y))) year = Number(y);
+    }
+    return String(year || 2026);
+  };
+
+  const matchesFacet = (
+    r: AsociadoRecord,
+    exclude?: 'asociado' | 'contralor' | 'sociedad' | 'periodo' | 'anio' | 'antiguedad'
+  ): boolean => {
+    const asocId = String(r.noAsoc ?? '').trim();
+    const asocName = String(r.nombreAsociado ?? '').toLowerCase();
+    const contralor = String(r.contralor ?? r.responsable ?? '').trim();
+    const socFormatted = formatSociedadWithNombre(r.soc, r.nombreSociedad);
+    const search = activeSearchTerm.toLowerCase().trim();
+
+    if (exclude !== 'asociado' && selectedAsociado && asocId !== selectedAsociado) {
+      return false;
+    }
+
+    if (exclude !== 'contralor' && selectedContralores.length > 0) {
+      const matchesContralor = selectedContralores.some(
+        sc =>
+          sc === contralor ||
+          contralor.toLowerCase().includes(sc.toLowerCase()) ||
+          sc.toLowerCase().includes(contralor.toLowerCase())
+      );
+      if (!matchesContralor) return false;
+    }
+
+    if (exclude !== 'sociedad' && selectedSociedades.length > 0) {
+      const socRaw = String(r.soc ?? '').trim();
+      const socName = String(r.nombreSociedad ?? '').trim();
+      const matchesSociedad = selectedSociedades.some(
+        ss =>
+          ss === socFormatted ||
+          (socRaw && ss.includes(socRaw)) ||
+          (socName && ss.includes(socName))
+      );
+      if (!matchesSociedad) return false;
+    }
+
+    if (exclude !== 'periodo' && selectedPeriodos.length > 0) {
+      const q = getQuarterFromRecord(r) || r.quarter;
+      const matchesPeriod =
+        (q && selectedPeriodos.includes(q)) ||
+        selectedPeriodos.some(sp => {
+          const spKey = sp.toLowerCase() as 'q1' | 'q2' | 'q3' | 'q4';
+          return typeof r[spKey] === 'number' && !isNaN(r[spKey] as number) && (r[spKey] as number) >= 0;
+        });
+      if (!matchesPeriod) return false;
+    }
+
+    if (exclude !== 'anio' && selectedAnios.length > 0) {
+      if (!selectedAnios.includes(getRecordYearStr(r))) return false;
+    }
+
+    if (exclude !== 'antiguedad' && selectedAntiguedad.length > 0) {
+      const matchesAntiguedad = selectedAntiguedad.some(ant => {
+        if (ant === 'menor90') {
+          return (r.saldoMenor90 !== undefined && r.saldoMenor90 !== 0) || (r.partidasMenor90 !== undefined && r.partidasMenor90 > 0);
+        }
+        if (ant === 'mayor90') {
+          return (r.saldoMayor90 !== undefined && r.saldoMayor90 !== 0) || (r.partidasMayor90 !== undefined && r.partidasMayor90 > 0);
+        }
+        return true;
+      });
+      if (!matchesAntiguedad) return false;
+    }
+
+    if (search) {
+      const matches =
+        asocId.includes(search) ||
+        asocName.includes(search) ||
+        contralor.toLowerCase().includes(search) ||
+        socFormatted.toLowerCase().includes(search) ||
+        String(r.tipo ?? '').toLowerCase().includes(search);
+      if (!matches) return false;
+    }
+
+    return true;
+  };
+
+  // Records available for PeriodDropdown (dynamic based on other active filters)
+  const recordsForPeriodo = useMemo(() => {
+    return records.filter(r => matchesFacet(r, 'periodo'));
+  }, [records, activeSearchTerm, selectedAsociado, selectedContralores, selectedSociedades, selectedAnios, selectedAntiguedad]);
+
+  // Extract unique Sociedades for MultiSelectDropdown (dynamic based on other active filters)
   const uniqueSociedadesOptions = useMemo(() => {
     const map = new Map<string, number>();
+    selectedSociedades.forEach(s => map.set(s, 0));
     records.forEach(r => {
+      if (!matchesFacet(r, 'sociedad')) return;
       const formatted = formatSociedadWithNombre(r.soc, r.nombreSociedad);
       if (formatted && formatted !== 'Sin Sociedad') {
         map.set(formatted, (map.get(formatted) || 0) + 1);
@@ -185,12 +278,14 @@ export const BuscadorAsociadoTable: React.FC<BuscadorAsociadoTableProps> = ({ re
         label: soc,
         badge: `${count}`
       }));
-  }, [records]);
+  }, [records, activeSearchTerm, selectedAsociado, selectedContralores, selectedSociedades, selectedPeriodos, selectedAnios, selectedAntiguedad]);
 
-  // Extract unique Contralores for MultiSelectDropdown
+  // Extract unique Contralores for MultiSelectDropdown (dynamic based on other active filters)
   const uniqueContraloresOptions = useMemo(() => {
     const map = new Map<string, number>();
+    selectedContralores.forEach(c => map.set(c, 0));
     records.forEach(r => {
+      if (!matchesFacet(r, 'contralor')) return;
       const c = (r.contralor || r.responsable || '').trim();
       if (c && c !== 'Sin Contralor' && c !== '-') {
         map.set(c, (map.get(c) || 0) + 1);
@@ -204,22 +299,19 @@ export const BuscadorAsociadoTable: React.FC<BuscadorAsociadoTableProps> = ({ re
         label: contralor,
         badge: `${count}`
       }));
-  }, [records]);
+  }, [records, activeSearchTerm, selectedAsociado, selectedContralores, selectedSociedades, selectedPeriodos, selectedAnios, selectedAntiguedad]);
 
-  // Extract unique years for AÑO filter
+  // Extract unique years for AÑO filter (dynamic based on other active filters)
   const availableAnios = useMemo(() => {
     const map = new Map<string, number>();
+    selectedAnios.forEach(y => map.set(y, 0));
     records.forEach(r => {
-      let year = r.ejercicio;
-      if (!year && r.rawExcelRow && typeof r.rawExcelRow === 'object') {
-        const y = r.rawExcelRow['Ejercicio'] || r.rawExcelRow['Año'] || r.rawExcelRow['AÑO'] || r.rawExcelRow['EJERCICIO'];
-        if (y && !isNaN(Number(y))) year = Number(y);
-      }
-      const yearStr = String(year || 2026);
+      if (!matchesFacet(r, 'anio')) return;
+      const yearStr = getRecordYearStr(r);
       map.set(yearStr, (map.get(yearStr) || 0) + 1);
     });
     if (map.size === 0) {
-      map.set('2026', records.length);
+      map.set('2026', 0);
     }
     return Array.from(map.entries())
       .sort((a, b) => b[0].localeCompare(a[0]))
@@ -228,13 +320,14 @@ export const BuscadorAsociadoTable: React.FC<BuscadorAsociadoTableProps> = ({ re
         label: `Año ${year}`,
         badge: `${count}`
       }));
-  }, [records]);
+  }, [records, activeSearchTerm, selectedAsociado, selectedContralores, selectedSociedades, selectedPeriodos, selectedAnios, selectedAntiguedad]);
 
-  // Extract Antigüedad options with real database counts
+  // Extract Antigüedad options with dynamic counts based on other active filters
   const antiguedadCounts = useMemo(() => {
     let menor90 = 0;
     let mayor90 = 0;
     records.forEach(r => {
+      if (!matchesFacet(r, 'antiguedad')) return;
       if ((r.saldoMenor90 && r.saldoMenor90 !== 0) || (r.partidasMenor90 && r.partidasMenor90 > 0)) {
         menor90++;
       }
@@ -243,17 +336,23 @@ export const BuscadorAsociadoTable: React.FC<BuscadorAsociadoTableProps> = ({ re
       }
     });
     return { menor90, mayor90 };
-  }, [records]);
+  }, [records, activeSearchTerm, selectedAsociado, selectedContralores, selectedSociedades, selectedPeriodos, selectedAnios]);
 
-  const antiguedadOptions = useMemo(() => [
-    { value: 'menor90', label: '< 90 Días (<90d)', badge: `${antiguedadCounts.menor90}` },
-    { value: 'mayor90', label: '> 90 Días (>90d)', badge: `${antiguedadCounts.mayor90}` }
-  ], [antiguedadCounts]);
+  const antiguedadOptions = useMemo(() => {
+    const opts = [
+      { value: 'menor90', label: '< 90 Días (<90d)', count: antiguedadCounts.menor90 },
+      { value: 'mayor90', label: '> 90 Días (>90d)', count: antiguedadCounts.mayor90 }
+    ];
+    return opts
+      .filter(opt => opt.count > 0 || selectedAntiguedad.includes(opt.value))
+      .map(({ value, label, count }) => ({ value, label, badge: `${count}` }));
+  }, [antiguedadCounts, selectedAntiguedad]);
 
-  // Extract unique associates for quick selection
+  // Extract unique associates for quick selection (dynamic based on other active filters)
   const uniqueAsociadosList = useMemo(() => {
     const map = new Map<string, { id: string; name: string; label: string; count: number }>();
     records.forEach(r => {
+      if (!matchesFacet(r, 'asociado')) return;
       const id = r.noAsoc !== undefined && r.noAsoc !== null && String(r.noAsoc).trim() !== ''
         ? String(r.noAsoc).trim()
         : (r.nombreAsociado ? String(r.nombreAsociado).trim() : String(r.id));
@@ -269,96 +368,24 @@ export const BuscadorAsociadoTable: React.FC<BuscadorAsociadoTableProps> = ({ re
       }
     });
 
+    if (selectedAsociado && !map.has(selectedAsociado)) {
+      const existing = records.find(r => String(r.noAsoc ?? '').trim() === selectedAsociado);
+      const name = existing?.nombreAsociado ? String(existing.nombreAsociado).trim() : '';
+      map.set(selectedAsociado, {
+        id: selectedAsociado,
+        name,
+        label: name ? `No. ${selectedAsociado} - ${name}` : `No. ${selectedAsociado}`,
+        count: 0
+      });
+    }
+
     return Array.from(map.values()).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
-  }, [records]);
+  }, [records, activeSearchTerm, selectedAsociado, selectedContralores, selectedSociedades, selectedPeriodos, selectedAnios, selectedAntiguedad]);
 
   // Filter records based on active search/filter criteria
   const filteredRecords = useMemo(() => {
     if (!hasActiveFilter) return [];
-
-    return records.filter(r => {
-      const asocId = String(r.noAsoc ?? '').trim();
-      const asocName = String(r.nombreAsociado ?? '').toLowerCase();
-      const contralor = String(r.contralor ?? r.responsable ?? '').trim();
-      const socFormatted = formatSociedadWithNombre(r.soc, r.nombreSociedad);
-      const search = activeSearchTerm.toLowerCase().trim();
-
-      // Specific associate picker filter
-      if (selectedAsociado && asocId !== selectedAsociado) {
-        return false;
-      }
-
-      // Contralor multi-select filter
-      if (selectedContralores.length > 0) {
-        const matchesContralor = selectedContralores.some(sc => 
-          sc === contralor || 
-          contralor.toLowerCase().includes(sc.toLowerCase()) || 
-          sc.toLowerCase().includes(contralor.toLowerCase())
-        );
-        if (!matchesContralor) return false;
-      }
-
-      // Sociedad multi-select filter
-      if (selectedSociedades.length > 0) {
-        const socRaw = String(r.soc ?? '').trim();
-        const socName = String(r.nombreSociedad ?? '').trim();
-        const matchesSociedad = selectedSociedades.some(ss => 
-          ss === socFormatted || 
-          (socRaw && ss.includes(socRaw)) || 
-          (socName && ss.includes(socName))
-        );
-        if (!matchesSociedad) return false;
-      }
-
-      // Period filter (Q1 - Q4)
-      if (selectedPeriodos.length > 0) {
-        const q = getQuarterFromRecord(r) || r.quarter;
-        const matchesPeriod = (q && selectedPeriodos.includes(q)) || 
-          (selectedPeriodos.some(sp => {
-            const spKey = sp.toLowerCase() as 'q1' | 'q2' | 'q3' | 'q4';
-            return typeof r[spKey] === 'number' && r[spKey] > 0;
-          }));
-        if (!matchesPeriod) return false;
-      }
-
-      // Año filter
-      if (selectedAnios.length > 0) {
-        let year = r.ejercicio;
-        if (!year && r.rawExcelRow && typeof r.rawExcelRow === 'object') {
-          const y = r.rawExcelRow['Ejercicio'] || r.rawExcelRow['Año'] || r.rawExcelRow['AÑO'] || r.rawExcelRow['EJERCICIO'];
-          if (y && !isNaN(Number(y))) year = Number(y);
-        }
-        const yearStr = String(year || 2026);
-        if (!selectedAnios.includes(yearStr)) return false;
-      }
-
-      // Antigüedad filter (<90d / >90d)
-      if (selectedAntiguedad.length > 0) {
-        const matchesAntiguedad = selectedAntiguedad.some(ant => {
-          if (ant === 'menor90') {
-            return (r.saldoMenor90 !== undefined && r.saldoMenor90 !== 0) || (r.partidasMenor90 !== undefined && r.partidasMenor90 > 0);
-          }
-          if (ant === 'mayor90') {
-            return (r.saldoMayor90 !== undefined && r.saldoMayor90 !== 0) || (r.partidasMayor90 !== undefined && r.partidasMayor90 > 0);
-          }
-          return true;
-        });
-        if (!matchesAntiguedad) return false;
-      }
-
-      // Text search filter
-      if (search) {
-        const matches = 
-          asocId.includes(search) ||
-          asocName.includes(search) ||
-          contralor.toLowerCase().includes(search) ||
-          socFormatted.toLowerCase().includes(search) ||
-          String(r.tipo ?? '').toLowerCase().includes(search);
-        if (!matches) return false;
-      }
-
-      return true;
-    });
+    return records.filter(r => matchesFacet(r));
   }, [records, hasActiveFilter, activeSearchTerm, selectedAsociado, selectedContralores, selectedSociedades, selectedPeriodos, selectedAnios, selectedAntiguedad]);
 
   // Sorted records
@@ -765,7 +792,7 @@ export const BuscadorAsociadoTable: React.FC<BuscadorAsociadoTableProps> = ({ re
           {/* 2. PERIODO */}
           <div>
             <PeriodDropdown
-              records={records}
+              records={recordsForPeriodo}
               selectedPeriodos={selectedPeriodos}
               onChange={setSelectedPeriodos}
               title="PERIODO"

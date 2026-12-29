@@ -50,7 +50,7 @@ export const Tablero1AreaContralorTable: React.FC<Tablero1AreaContralorTableProp
   const [inThousands, setInThousands] = useState<boolean>(initialInThousands);
   // Filters matching Image 2
   const [selectedYear, setSelectedYear] = useState<string>('all');
-  const [selectedTrimestre, setSelectedTrimestre] = useState<string>('all');
+  const [selectedTrimestre, setSelectedTrimestre] = useState<string[]>([]);
   const [selectedArea, setSelectedArea] = useState<string>('all');
   const [selectedContralor, setSelectedContralor] = useState<string>('all');
   const [quickSearch, setQuickSearch] = useState<string>('');
@@ -133,7 +133,7 @@ export const Tablero1AreaContralorTable: React.FC<Tablero1AreaContralorTableProp
 
   const resetFilters = () => {
     setSelectedYear('all');
-    setSelectedTrimestre('all');
+    setSelectedTrimestre([]);
     setSelectedArea('all');
     setSelectedContralor('all');
     setQuickSearch('');
@@ -143,7 +143,7 @@ export const Tablero1AreaContralorTable: React.FC<Tablero1AreaContralorTableProp
 
   const hasActiveFilters = 
     selectedYear !== 'all' ||
-    selectedTrimestre !== 'all' ||
+    (selectedTrimestre.length > 0 && !selectedTrimestre.includes('all')) ||
     selectedArea !== 'all' || 
     selectedContralor !== 'all' ||
     quickSearch.trim() !== '';
@@ -323,7 +323,8 @@ export const Tablero1AreaContralorTable: React.FC<Tablero1AreaContralorTableProp
               { value: 'Q4', label: 'Q4 • Cuarto Trimestre', badge: 'KPI: 2.7' }
             ]}
             selected={selectedTrimestre}
-            onChange={setSelectedTrimestre}
+            onChange={(vals: string[]) => setSelectedTrimestre(vals)}
+            isMultiSelect={true}
           />
 
           {/* Card 3: ÁREA RESPONSABLE */}
@@ -536,7 +537,7 @@ export const Tablero1AreaContralorTable: React.FC<Tablero1AreaContralorTableProp
                 />
               </td>
               <td className="py-4 px-3 text-center font-bold text-pink-100 text-base tabular-nums">
-                2.3
+                {(activeTotal.kpi2Q > 10 ? activeTotal.kpi2Q / 10 : activeTotal.kpi2Q).toFixed(1)}
               </td>
               <td className="py-4 px-3 text-center font-bold text-pink-100 text-base tabular-nums">
                 {(activeTotal.kpi2Q > 10 ? activeTotal.kpi2Q / 10 : activeTotal.kpi2Q).toFixed(1)}

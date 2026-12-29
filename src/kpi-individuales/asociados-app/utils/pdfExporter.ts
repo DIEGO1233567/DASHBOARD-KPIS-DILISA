@@ -181,8 +181,8 @@ export function exportTable1ToPdf(
   const totalAsoc = uniqueAsocSet.size > 0 ? uniqueAsocSet.size : summaries.reduce((acc, s) => acc + s.numAsociados, 0);
   const totalSoc = uniqueSocSet.size > 0 ? uniqueSocSet.size : summaries.reduce((acc, s) => acc + (s.numSociedades || 1), 0);
 
-  const globalQ3Str = options?.globalQ3 !== undefined ? formatKpi(options.globalQ3) : '2.3';
-  const globalKpiStr = options?.globalKpi !== undefined ? formatKpi(options.globalKpi) : '2.3';
+  const globalQ3Str = options?.globalQ3 !== undefined ? formatKpi(options.globalQ3) : '0.0';
+  const globalKpiStr = options?.globalKpi !== undefined ? formatKpi(options.globalKpi) : '0.0';
 
   const foot = [
     [
@@ -324,7 +324,7 @@ export function exportTable2ToPdf(
     const acreedorFormatted = `(${acreedorNum.toLocaleString('es-MX')})`;
     const deudorNum = Math.round((s.importeTotalDeudor || 0) / 1000);
     const deudorFormatted = deudorNum.toLocaleString('es-MX');
-    const kpiFormatted = typeof s.kpiGlobal === 'number' && !isNaN(s.kpiGlobal) && s.kpiGlobal > 0
+    const kpiFormatted = typeof s.kpiGlobal === 'number' && !isNaN(s.kpiGlobal)
       ? s.kpiGlobal.toFixed(1)
       : '—';
 
@@ -377,7 +377,7 @@ export function exportTable2ToPdf(
   });
   const totalSocCount = uniqueSocSet.size > 0 ? uniqueSocSet.size : summaries.reduce((acc, s) => acc + s.numSociedades, 0);
 
-  const globalKpiStr = options?.globalKpi !== undefined ? formatKpi(options.globalKpi) : '2.3';
+  const globalKpiStr = options?.globalKpi !== undefined ? formatKpi(options.globalKpi) : '0.0';
 
   const foot = isSocMode
     ? [
@@ -674,17 +674,16 @@ export function exportAllTablerosToPdf(params: {
   });
 
   const totalAsoc = uniqueAsociadosSet.size || records.length;
-  const isUploadedExcel = records.some(r => !!r.rawExcelRow);
-  let computedGlobalKpi = 2.3;
+  let computedGlobalKpi = 0;
   if (params.globalKpi !== undefined) {
     computedGlobalKpi = params.globalKpi;
   } else if (params.globalQ3 !== undefined) {
     computedGlobalKpi = params.globalQ3;
-  } else if (isUploadedExcel) {
+  } else {
     let sum = 0;
     let count = 0;
     records.forEach(r => {
-      if (typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal) && r.promedioFinal > 0) {
+      if (r.hasPromedioFinal !== false && typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal) && r.promedioFinal >= 0) {
         sum += r.promedioFinal;
         count++;
       }
@@ -817,7 +816,7 @@ export function exportAllTablerosToPdf(params: {
     const acreedorFormatted = `(${acreedorNum.toLocaleString('es-MX')})`;
     const deudorNum = Math.round((s.importeTotalDeudor || 0) / 1000);
     const deudorFormatted = deudorNum.toLocaleString('es-MX');
-    const kpiFormatted = typeof s.kpiGlobal === 'number' && !isNaN(s.kpiGlobal) && s.kpiGlobal > 0
+    const kpiFormatted = typeof s.kpiGlobal === 'number' && !isNaN(s.kpiGlobal)
       ? s.kpiGlobal.toFixed(1)
       : '—';
 

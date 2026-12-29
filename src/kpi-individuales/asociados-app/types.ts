@@ -5,6 +5,7 @@ export interface AsociadoRecord {
   responsable?: string;     // Alias para compatibilidad
   noAsoc: string | number;  // Columna 'No. asoc.'
   promedioFinal: number;    // Columna 'Promedio Final'
+  hasPromedioFinal?: boolean; // true cuando la celda tenía un valor numérico explícito (incluyendo 0)
   soc: string;              // Columna 'Soc' o 'Sociedad'
   noSociedades?: number;    // Columna 'No. Sociedades' (conteo asignado al contralor)
   nombreSociedad?: string;  // Columna 'Nombre Sociedad'

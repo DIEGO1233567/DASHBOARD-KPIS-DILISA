@@ -10,9 +10,10 @@ import { requestGoogleAccessToken } from './googleAuth';
 const STORAGE_KEY = 'kpi_dashboard_drive_config';
 export const DRIVE_AUTH_CHANGE_EVENT = 'kpi-google-auth-changed';
 
-export const DEFAULT_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1Xv3Bf8-lfCXVWoqy2iPP2R5AOEs84BHbO_m2Sb-PrpM/edit?gid=1486132296#gid=1486132296';
-export const DEFAULT_FILE_ID = '1Xv3Bf8-lfCXVWoqy2iPP2R5AOEs84BHbO_m2Sb-PrpM';
-export const DEFAULT_SHEET_GID = '1486132296';
+export const LEGACY_DEFAULT_FILE_ID = '1Xv3Bf8-lfCXVWoqy2iPP2R5AOEs84BHbO_m2Sb-PrpM';
+export const DEFAULT_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1qIUZrnRo5vvtq7GffKro4d98bthxh0xpS8nmazifUZY/edit?usp=sharing';
+export const DEFAULT_FILE_ID = '1qIUZrnRo5vvtq7GffKro4d98bthxh0xpS8nmazifUZY';
+export const DEFAULT_SHEET_GID = '';
 
 export const DEFAULT_DRIVE_CONFIG: DriveSyncConfig = {
   fileUrl: DEFAULT_SHEET_URL,
@@ -65,7 +66,7 @@ export function extractSheetGid(input: string): string {
   const match = input.match(/[#?&]gid=([0-9]+)/);
   if (match && match[1]) return match[1];
   const fileId = extractDriveFileId(input);
-  if (fileId === DEFAULT_FILE_ID) return DEFAULT_SHEET_GID;
+  if (fileId === DEFAULT_FILE_ID && DEFAULT_SHEET_GID) return DEFAULT_SHEET_GID;
   return '';
 }
 
@@ -98,14 +99,33 @@ export function loadDriveConfig(): DriveSyncConfig {
     const stored = localStorage.getItem(STORAGE_KEY);
     if (!stored) return DEFAULT_DRIVE_CONFIG;
     const parsed = JSON.parse(stored);
-    return {
+    const isLegacyDefault =
+      parsed.fileId === LEGACY_DEFAULT_FILE_ID ||
+      String(parsed.fileUrl || '').includes(LEGACY_DEFAULT_FILE_ID);
+
+    const config: DriveSyncConfig = {
       ...DEFAULT_DRIVE_CONFIG,
       ...parsed,
-      fileUrl: parsed.fileUrl || DEFAULT_SHEET_URL,
-      fileId: parsed.fileId || DEFAULT_FILE_ID,
-      fileName: parsed.fileName || "BASE KPI'S 2026 FINAL VF",
+      fileUrl: isLegacyDefault ? DEFAULT_SHEET_URL : parsed.fileUrl || DEFAULT_SHEET_URL,
+      fileId: isLegacyDefault ? DEFAULT_FILE_ID : parsed.fileId || DEFAULT_FILE_ID,
+      fileName: isLegacyDefault
+        ? DEFAULT_DRIVE_CONFIG.fileName
+        : parsed.fileName || "BASE KPI'S 2026 FINAL VF",
       fileType: 'sheets',
+      ...(isLegacyDefault
+        ? {
+            lastSyncTime: null,
+            lastSyncStatus: 'idle' as const,
+            lastSyncError: null,
+          }
+        : {}),
     };
+
+    if (isLegacyDefault) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    }
+
+    return config;
   } catch (err) {
     console.error('Error reading Drive config from localStorage', err);
     return DEFAULT_DRIVE_CONFIG;

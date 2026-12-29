@@ -445,16 +445,6 @@ export function parseRawRowsToKpiRecords(
       kpiFinal = getNumberValue('kpiFinal');
     }
 
-    if (kpi === 'INTEREMPRESAS' && (kpiFinal === 0 || kpiFinal > 4.0)) {
-      if (row[5] !== undefined && row[5] !== null && row[5] !== '') {
-        const colFVal = row[5];
-        const num = typeof colFVal === 'number' ? colFVal : parseFloat(String(colFVal).replace(/,/g, '.').replace(/[^0-9.-]/g, ''));
-        if (!isNaN(num) && num > 0 && num <= 4.0) {
-          kpiFinal = num;
-        }
-      }
-    }
-
     let sociedad = '';
     if (concatColIndex !== -1 && row[concatColIndex] !== undefined && row[concatColIndex] !== null && String(row[concatColIndex]).trim() !== '') {
       sociedad = cleanText(String(row[concatColIndex]));

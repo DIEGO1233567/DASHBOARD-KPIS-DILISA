@@ -33,9 +33,9 @@ export const CarteraCreditoReport: React.FC<CarteraCreditoReportProps> = ({
   const [activePeriod, setActivePeriod] = useState<CarteraPeriodMode | undefined>(undefined);
   const resolvedPeriod: CarteraPeriodMode =
     activePeriod ||
-    (credito?.availableMonths?.length
-      ? credito.availableMonths[credito.availableMonths.length - 1]
-      : 'septiembre');
+    (credito?.availableMonths?.includes('enero')
+      ? 'enero'
+      : credito?.availableMonths?.[0] || 'enero');
 
   const handleExportPdf = () => {
     exportCarteraCreditoPdf({

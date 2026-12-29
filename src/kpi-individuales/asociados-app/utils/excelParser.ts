@@ -2295,7 +2295,8 @@ export function transformRawDataToAsociados(
     };
 
     const parsedPromVal = parseKpiNumber(rawProm);
-    const parsedProm = parsedPromVal !== undefined && parsedPromVal > 0 ? parsedPromVal : 0;
+    const hasProm = parsedPromVal !== undefined && parsedPromVal >= 0;
+    const parsedProm = hasProm ? parsedPromVal : 0;
 
     // Standardize tipo
     let tipo: 'Deudor' | 'Acreedor' = 'Deudor';
@@ -2370,7 +2371,7 @@ export function transformRawDataToAsociados(
         const nk = k.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
         if (nk === qKey.toLowerCase() || nk === `trimestre ${qKey.slice(1)}` || nk === `trimestre${qKey.slice(1)}` || nk === `${qKey.slice(1)}t` || nk === `${qKey.slice(1)}q`) {
           const parsed = parseKpiNumber(row[k]);
-          if (parsed !== undefined && parsed > 0) return parsed;
+          if (parsed !== undefined && parsed >= 0) return parsed;
         }
       }
       return undefined;
@@ -2410,7 +2411,7 @@ export function transformRawDataToAsociados(
       quarterVal = 'Q3';
     }
 
-    const assignedQ3 = rowQ3 !== undefined ? rowQ3 : (quarterVal === 'Q3' && parsedProm > 0 ? parsedProm : undefined);
+    const assignedQ3 = rowQ3 !== undefined ? rowQ3 : (quarterVal === 'Q3' && hasProm ? parsedProm : undefined);
 
     const rawCalifMenor30 = mapping.calificacionMenor30Col
       ? row[mapping.calificacionMenor30Col]
@@ -2425,6 +2426,7 @@ export function transformRawDataToAsociados(
       responsable: contralorVal,
       noAsoc: rawNoAsoc !== undefined && rawNoAsoc !== null ? String(rawNoAsoc).trim() : '',
       promedioFinal: parsedProm,
+      hasPromedioFinal: hasProm,
       soc: socName,
       noSociedades: parsedNoSociedades !== undefined && parsedNoSociedades > 0 ? Math.round(parsedNoSociedades) : undefined,
       nombreSociedad: nombreSocVal,
@@ -2650,40 +2652,41 @@ export function computeAreaResponsableSummary(
       quarter: q,
       saldo: saldoVal
     });
-    if (kpiVal > 0) {
+    const hasProm = r.hasPromedioFinal !== false && typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal);
+    if (hasProm && kpiVal >= 0) {
       group.totalKpi += kpiVal;
       group.kpiCount += 1;
     }
 
-    // Track Q1 - Q4 values (direct or from period), ignoring blank/0 KPI values
-    if (typeof r.q1 === 'number' && !isNaN(r.q1) && r.q1 > 0) {
+    // Track Q1 - Q4 values (direct or from period), including literal 0 and ignoring blank cells
+    if (typeof r.q1 === 'number' && !isNaN(r.q1) && r.q1 >= 0) {
       group.q1Sum += r.q1;
       group.q1Count += 1;
-    } else if (q === 'Q1' && kpiVal > 0) {
+    } else if (q === 'Q1' && hasProm && kpiVal >= 0) {
       group.q1Sum += kpiVal;
       group.q1Count += 1;
     }
 
-    if (typeof r.q2 === 'number' && !isNaN(r.q2) && r.q2 > 0) {
+    if (typeof r.q2 === 'number' && !isNaN(r.q2) && r.q2 >= 0) {
       group.q2Sum += r.q2;
       group.q2Count += 1;
-    } else if (q === 'Q2' && kpiVal > 0) {
+    } else if (q === 'Q2' && hasProm && kpiVal >= 0) {
       group.q2Sum += kpiVal;
       group.q2Count += 1;
     }
 
-    if (typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 > 0) {
+    if (typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 >= 0) {
       group.q3Sum += r.q3;
       group.q3Count += 1;
-    } else if (q === 'Q3' && kpiVal > 0) {
+    } else if (q === 'Q3' && hasProm && kpiVal >= 0) {
       group.q3Sum += kpiVal;
       group.q3Count += 1;
     }
 
-    if (typeof r.q4 === 'number' && !isNaN(r.q4) && r.q4 > 0) {
+    if (typeof r.q4 === 'number' && !isNaN(r.q4) && r.q4 >= 0) {
       group.q4Sum += r.q4;
       group.q4Count += 1;
-    } else if (q === 'Q4' && kpiVal > 0) {
+    } else if (q === 'Q4' && hasProm && kpiVal >= 0) {
       group.q4Sum += kpiVal;
       group.q4Count += 1;
     }
@@ -2900,19 +2903,20 @@ export function computeAreaContralorSocSummary(
       importeVal = (Number(r.saldoMenor90) || 0) + (Number(r.saldoMayor90) || 0);
     }
 
+    const hasProm = r.hasPromedioFinal !== false && typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal);
     group.totalCount++;
-    if (kpiVal > 0) {
+    if (hasProm && kpiVal >= 0) {
       group.kpiTotalSum += kpiVal;
       group.kpiTotalCount++;
       const q = getQuarterFromRecord(r);
-      const q3Val = typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 > 0
+      const q3Val = typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 >= 0
         ? r.q3
-        : (q === 'Q3' ? kpiVal : 0);
-      if (q3Val > 0) {
+        : (q === 'Q3' ? kpiVal : null);
+      if (q3Val !== null) {
         group.kpiQ3Sum += q3Val;
         group.kpiQ3Count++;
       }
-    } else if (typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 > 0) {
+    } else if (typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 >= 0) {
       group.kpiQ3Sum += r.q3;
       group.kpiQ3Count++;
     }
@@ -2921,7 +2925,7 @@ export function computeAreaContralorSocSummary(
       group.deudoresCount++;
       group.partidasDeudores += partidasVal;
       group.importeTotalDeudor += importeVal;
-      if (kpiVal > 0) {
+      if (hasProm && kpiVal >= 0) {
         group.kpiDeudorSum += kpiVal;
         group.kpiDeudorCount++;
       }
@@ -2929,7 +2933,7 @@ export function computeAreaContralorSocSummary(
       group.acreedoresCount++;
       group.partidasAcreedores += partidasVal;
       group.importeTotalAcreedor += importeVal;
-      if (kpiVal > 0) {
+      if (hasProm && kpiVal >= 0) {
         group.kpiAcreedorSum += kpiVal;
         group.kpiAcreedorCount++;
       }
@@ -3273,7 +3277,8 @@ export function computeAreaAntiguedadSummary(
     const kpiVal = typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal)
       ? r.promedioFinal
       : Number(r.promedioFinal) || 0;
-    if (kpiVal > 0) {
+    const hasProm = r.hasPromedioFinal !== false && typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal);
+    if (hasProm && kpiVal >= 0) {
       group.kpiSum += kpiVal;
       group.kpiCount += 1;
     }
@@ -3342,7 +3347,7 @@ export function exportAreaAntiguedadToExcel(
   const totalSaldoMenor = summaries.reduce((acc, s) => acc + s.importeTotalMenor90, 0);
   const totalPartidasMayor = summaries.reduce((acc, s) => acc + s.partidasMayor90, 0);
   const totalSaldoMayor = summaries.reduce((acc, s) => acc + s.importeTotalMayor90, 0);
-  const kpiItems = summaries.filter(s => (s.kpiProm || 0) > 0);
+  const kpiItems = summaries.filter(s => typeof s.kpiProm === 'number' && !isNaN(s.kpiProm));
   const avgKpi = kpiItems.length > 0 
     ? Number((kpiItems.reduce((acc, s) => acc + (s.kpiProm || 0) * (s.totalPartidas || 1), 0) / kpiItems.reduce((acc, s) => acc + (s.totalPartidas || 1), 0)).toFixed(1))
     : '-';
@@ -3547,7 +3552,8 @@ export function computeContralorGeneralSummary(
     const kpiVal = typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal)
       ? r.promedioFinal
       : Number(r.promedioFinal) || 0;
-    if (kpiVal > 0) {
+    const hasProm = r.hasPromedioFinal !== false && typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal);
+    if (hasProm && kpiVal >= 0) {
       group.kpiSum += kpiVal;
       group.kpiCount += 1;
     }
@@ -3776,7 +3782,7 @@ export function exportContralorGeneralToExcel(
   const totalAsoc = uniqueAsocSet.size > 0 ? uniqueAsocSet.size : summaries.reduce((acc, s) => acc + s.numAsociados, 0);
   const totalImp = summaries.reduce((acc, s) => acc + s.importe, 0);
   const totalPart = summaries.reduce((acc, s) => acc + s.partidas, 0);
-  const kpiItems = summaries.filter(s => (s.kpiProm || 0) > 0);
+  const kpiItems = summaries.filter(s => typeof s.kpiProm === 'number' && !isNaN(s.kpiProm));
   const avgKpi = kpiItems.length > 0 
     ? Number((kpiItems.reduce((acc, s) => acc + (s.kpiProm || 0) * (s.partidas || 1), 0) / kpiItems.reduce((acc, s) => acc + (s.partidas || 1), 0)).toFixed(1))
     : '-';
@@ -3892,18 +3898,17 @@ export function getQuarterFilterOptions(
     for (const r of records) {
       const recQ = getQuarterFromRecord(r) || r.quarter;
       const directQVal = r[qKey];
-      const hasDirectQ = typeof directQVal === 'number' && !isNaN(directQVal) && directQVal > 0;
+      const hasDirectQ = typeof directQVal === 'number' && !isNaN(directQVal) && directQVal >= 0;
       const isRecordInQ = recQ === q;
 
       if (isRecordInQ || hasDirectQ) {
         recordCount++;
+        const hasProm = r.hasPromedioFinal !== false && typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal);
         const kpiVal = hasDirectQ
           ? directQVal
-          : typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal)
-          ? r.promedioFinal
-          : Number(r.promedioFinal) || 0;
+          : (hasProm ? r.promedioFinal : null);
 
-        if (kpiVal > 0) {
+        if (kpiVal !== null && kpiVal >= 0) {
           kpiSum += kpiVal;
           kpiCount++;
         }

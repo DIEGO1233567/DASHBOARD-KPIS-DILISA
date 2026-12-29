@@ -39,25 +39,34 @@ export const ResumenAntiguedadTable: React.FC<ResumenAntiguedadTableProps> = ({
 }) => {
   const [inThousands, setInThousands] = useState<boolean>(initialInThousands);
   const [selectedYear, setSelectedYear] = useState<string>('all');
-  const [selectedPeriodo, setSelectedPeriodo] = useState<string>('all');
+  const [selectedPeriodos, setSelectedPeriodos] = useState<string[]>([]);
   const [tramoFilter, setTramoFilter] = useState<'all' | 'sin_menor90' | 'solo_mayor180'>('all');
-  const [selectedSociedad, setSelectedSociedad] = useState<string>('all');
+  const [selectedSociedades, setSelectedSociedades] = useState<string[]>([]);
   const [quickSearch, setQuickSearch] = useState<string>('');
   const [copiedToast, setCopiedToast] = useState(false);
 
-  // Lista dinámica de años extraída directamente de la columna Año
-  const availableYears = useMemo(() => {
+  const matchesPeriodoList = (periodo: string | undefined, selected: string[]): boolean => {
+    const active = selected.filter((p) => p !== 'all').map((p) => p.trim().toLowerCase());
+    if (active.length === 0) return true;
+    if (!periodo) return true;
+    const rPeriod = String(periodo).trim().toLowerCase();
+    return active.some(
+      (selPeriod) => rPeriod === selPeriod || rPeriod.includes(selPeriod) || selPeriod.includes(rPeriod)
+    );
+  };
+
+  // Listas totales del dataset (para no limpiar selecciones activas indebidamente)
+  const allDatasetYears = useMemo(() => {
     return extractUniqueYearsFromRecords(rawRecords);
   }, [rawRecords]);
 
   useEffect(() => {
-    if (selectedYear !== 'all' && !availableYears.includes(selectedYear)) {
+    if (selectedYear !== 'all' && !allDatasetYears.includes(selectedYear)) {
       setSelectedYear('all');
     }
-  }, [availableYears, selectedYear]);
+  }, [allDatasetYears, selectedYear]);
 
-  // Lista dinámica de periodos extraída directamente de la columna PERIODO / TRIMESTRE
-  const availablePeriodos = useMemo(() => {
+  const allDatasetPeriodos = useMemo(() => {
     if (rawRecords && rawRecords.length > 0) {
       const distinct = Array.from(new Set(rawRecords.map(r => r.periodo).filter(Boolean))) as string[];
       if (distinct.length > 0) {
@@ -66,6 +75,47 @@ export const ResumenAntiguedadTable: React.FC<ResumenAntiguedadTableProps> = ({
     }
     return ['Q1', 'Q2', 'Q3', 'Q4'];
   }, [rawRecords]);
+
+  useEffect(() => {
+    setSelectedPeriodos((prev) => {
+      if (prev.length === 0) return prev;
+      const valid = prev.filter((p) => allDatasetPeriodos.includes(p));
+      return valid.length === prev.length ? prev : valid;
+    });
+  }, [allDatasetPeriodos]);
+
+  // Lista dinámica de años acorde a los demás filtros
+  const availableYears = useMemo(() => {
+    if (rawRecords && rawRecords.length > 0) {
+      const set = new Set<string>();
+      if (selectedYear !== 'all') set.add(selectedYear);
+      rawRecords.forEach(r => {
+        if (selectedPeriodos.length > 0 && !selectedPeriodos.includes('all') && !matchesPeriodoList(r.periodo, selectedPeriodos)) return;
+        if (selectedSociedades.length > 0 && !selectedSociedades.includes(cleanSociedadValue(r.sociedad))) return;
+        const y = cleanYearValue(r.ano);
+        if (y) set.add(y);
+      });
+      if (set.size > 0) return Array.from(set).sort((a, b) => b.localeCompare(a));
+    }
+    return allDatasetYears;
+  }, [rawRecords, allDatasetYears, selectedYear, selectedPeriodos, selectedSociedades]);
+
+  // Lista dinámica de periodos acorde a los demás filtros
+  const availablePeriodos = useMemo(() => {
+    if (rawRecords && rawRecords.length > 0) {
+      const set = new Set<string>();
+      selectedPeriodos.filter(p => p !== 'all').forEach(p => set.add(p));
+      rawRecords.forEach(r => {
+        if (selectedYear !== 'all' && cleanYearValue(r.ano) !== selectedYear.trim()) return;
+        if (selectedSociedades.length > 0 && !selectedSociedades.includes(cleanSociedadValue(r.sociedad))) return;
+        if (r.periodo) set.add(r.periodo);
+      });
+      if (set.size > 0) {
+        return Array.from(set).sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+      }
+    }
+    return allDatasetPeriodos;
+  }, [rawRecords, allDatasetPeriodos, selectedYear, selectedPeriodos, selectedSociedades]);
 
   const periodoOptions = useMemo(() => {
     return availablePeriodos.map(p => {
@@ -84,30 +134,18 @@ export const ResumenAntiguedadTable: React.FC<ResumenAntiguedadTableProps> = ({
     });
   }, [availablePeriodos]);
 
-  useEffect(() => {
-    if (selectedPeriodo !== 'all' && !availablePeriodos.includes(selectedPeriodo)) {
-      setSelectedPeriodo('all');
-    }
-  }, [availablePeriodos, selectedPeriodo]);
-
-  // Base data (filtered by Año and Periodo column when selected !== 'all')
+  // Base data (filtered by Año and Periodo column when selected)
   const yearFilteredBaseData = useMemo(() => {
     const hasYearFilter = selectedYear !== 'all';
-    const hasPeriodFilter = selectedPeriodo !== 'all';
+    const hasPeriodFilter = selectedPeriodos.length > 0 && !selectedPeriodos.includes('all');
 
     if ((hasYearFilter || hasPeriodFilter) && rawRecords && rawRecords.length > 0) {
       const filteredRecords = rawRecords.filter(r => {
         if (hasYearFilter && cleanYearValue(r.ano) !== selectedYear.trim()) {
           return false;
         }
-        if (hasPeriodFilter) {
-          const selPeriod = selectedPeriodo.trim().toLowerCase();
-          if (r.periodo) {
-            const rPeriod = String(r.periodo).trim().toLowerCase();
-            if (rPeriod !== selPeriod && !rPeriod.includes(selPeriod) && !selPeriod.includes(rPeriod)) {
-              return false;
-            }
-          }
+        if (hasPeriodFilter && !matchesPeriodoList(r.periodo, selectedPeriodos)) {
+          return false;
         }
         return true;
       });
@@ -118,32 +156,43 @@ export const ResumenAntiguedadTable: React.FC<ResumenAntiguedadTableProps> = ({
       return [];
     }
     return data;
-  }, [data, rawRecords, selectedYear, selectedPeriodo]);
+  }, [data, rawRecords, selectedYear, selectedPeriodos]);
 
+  // Lista dinámica de sociedades acorde a Año, Periodo y Tramo de Antigüedad
   const availableSociedades = useMemo(() => {
-    const list = Array.from(new Set(yearFilteredBaseData.map(d => cleanSociedadValue(d.sociedad)))) as string[];
-    return list.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  }, [yearFilteredBaseData]);
+    const set = new Set<string>(selectedSociedades);
+    yearFilteredBaseData.forEach(d => {
+      if (tramoFilter === 'sin_menor90' && !d.menor120Partidas && !d.menor180Partidas && !d.mayor180Partidas) {
+        return;
+      }
+      if (tramoFilter === 'solo_mayor180' && (!d.mayor180Partidas || d.mayor180Partidas <= 0)) {
+        return;
+      }
+      const soc = cleanSociedadValue(d.sociedad);
+      if (soc) set.add(soc);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [yearFilteredBaseData, tramoFilter, selectedSociedades]);
 
   const resetFilters = () => {
     setSelectedYear('all');
-    setSelectedPeriodo('all');
+    setSelectedPeriodos([]);
     setTramoFilter('all');
-    setSelectedSociedad('all');
+    setSelectedSociedades([]);
     setQuickSearch('');
   };
 
   const hasActiveFilters = 
     selectedYear !== 'all' || 
-    selectedPeriodo !== 'all' ||
+    (selectedPeriodos.length > 0 && !selectedPeriodos.includes('all')) ||
     tramoFilter !== 'all' || 
-    selectedSociedad !== 'all' || 
+    selectedSociedades.length > 0 || 
     quickSearch.trim() !== '';
 
   const filteredData = useMemo(() => {
     return yearFilteredBaseData.filter(r => {
       const socClean = cleanSociedadValue(r.sociedad);
-      if (selectedSociedad !== 'all' && socClean !== selectedSociedad) return false;
+      if (selectedSociedades.length > 0 && !selectedSociedades.includes(socClean)) return false;
       if (tramoFilter === 'sin_menor90' && !r.menor120Partidas && !r.menor180Partidas && !r.mayor180Partidas) {
         return false;
       }
@@ -156,7 +205,7 @@ export const ResumenAntiguedadTable: React.FC<ResumenAntiguedadTableProps> = ({
       }
       return true;
     });
-  }, [yearFilteredBaseData, selectedSociedad, tramoFilter, quickSearch]);
+  }, [yearFilteredBaseData, selectedSociedades, tramoFilter, quickSearch]);
 
   const activeTotal = useMemo(() => {
     return {
@@ -203,7 +252,7 @@ export const ResumenAntiguedadTable: React.FC<ResumenAntiguedadTableProps> = ({
       total: activeTotal,
       inThousands,
       selectedYear,
-      selectedPeriodo,
+      selectedPeriodo: selectedPeriodos.length === 0 || selectedPeriodos.includes('all') ? 'all' : selectedPeriodos.join(', '),
       tramoFilter,
     });
   };
@@ -337,14 +386,15 @@ export const ResumenAntiguedadTable: React.FC<ResumenAntiguedadTableProps> = ({
             allLabel="Todos los periodos (acum)"
             allBadge={`${availablePeriodos.length}`}
             options={periodoOptions}
-            selected={selectedPeriodo}
-            onChange={setSelectedPeriodo}
+            selected={selectedPeriodos}
+            onChange={(vals: string[]) => setSelectedPeriodos(vals)}
+            isMultiSelect={true}
           />
 
           {/* Card 3: TRAMO PRINCIPAL */}
           <LiverpoolFilterCard
             title="ANTIGÜEDAD"
-            allLabel="Todos los Tramos"
+            allLabel="Todas las antigüedades"
             options={[
               { value: 'sin_menor90', label: 'Sin < 90 días', badge: 'Liverpool' },
               { value: 'solo_mayor180', label: 'Crítico (> 180 días)', badge: 'Crítico' }
@@ -359,8 +409,9 @@ export const ResumenAntiguedadTable: React.FC<ResumenAntiguedadTableProps> = ({
             allLabel="Todas las Sociedades"
             allBadge={`${availableSociedades.length}`}
             options={availableSociedades.map(s => ({ value: s, label: `Sociedad ${s}`, badge: `Soc. ${s}` }))}
-            selected={selectedSociedad}
-            onChange={setSelectedSociedad}
+            selected={selectedSociedades}
+            onChange={(vals: string[]) => setSelectedSociedades(vals)}
+            isMultiSelect={true}
             enableSearch={true}
             searchPlaceholder="Buscar sociedad..."
           />

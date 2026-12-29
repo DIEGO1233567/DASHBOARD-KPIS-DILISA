@@ -64,7 +64,7 @@ export const Tablero2Sociedades: React.FC<Tablero2Props> = ({
   allowAllPeriods = false,
 }) => {
   const effectiveRecords = records || SOC_RECORDS;
-  const [selectedSocFilter, setSelectedSocFilter] = useState('all');
+  const [selectedSocFilters, setSelectedSocFilters] = useState<string[]>([]);
   const [selectedContralores, setSelectedContralores] = useState<string[]>(
     filterByResponsable && filterByResponsable !== 'all'
       ? [filterByResponsable]
@@ -103,11 +103,12 @@ export const Tablero2Sociedades: React.FC<Tablero2Props> = ({
 
   // Reset/prune local filters safely if values no longer exist in a newly loaded Excel dataset
   React.useEffect(() => {
-    if (
-      selectedSocFilter !== 'all' &&
-      !effectiveRecords.some((r) => r.soc.toString() === selectedSocFilter)
-    ) {
-      setSelectedSocFilter('all');
+    if (selectedSocFilters.length > 0) {
+      const validSocs = new Set(effectiveRecords.map((r) => r.soc.toString()));
+      const next = selectedSocFilters.filter((s) => validSocs.has(s));
+      if (next.length !== selectedSocFilters.length) {
+        setSelectedSocFilters(next);
+      }
     }
     if (selectedContralores.length > 0) {
       const validContralores = new Set(effectiveRecords.map((r) => r.responsable));
@@ -116,7 +117,7 @@ export const Tablero2Sociedades: React.FC<Tablero2Props> = ({
         setSelectedContralores(next);
       }
     }
-  }, [effectiveRecords, selectedSocFilter, selectedContralores]);
+  }, [effectiveRecords, selectedSocFilters, selectedContralores]);
 
   // Options for Contralor filter
   const contralorOptions: FilterOption[] = useMemo(() => {
@@ -131,29 +132,54 @@ export const Tablero2Sociedades: React.FC<Tablero2Props> = ({
     });
   }, [effectiveRecords]);
 
-  // Options for Sociedad filter without dollar symbols
+  // Options for Sociedad filter deduplicated by soc number regardless of periods available
   const sociedadOptions: FilterOption[] = useMemo(() => {
-    return [...effectiveRecords]
+    const map = new Map<
+      number,
+      { soc: number; nombreSociedad: string; responsable: string; totalPago: number }
+    >();
+    effectiveRecords.forEach((s) => {
+      const existing = map.get(s.soc);
+      if (!existing) {
+        map.set(s.soc, {
+          soc: s.soc,
+          nombreSociedad: s.nombreSociedad || '',
+          responsable: s.responsable,
+          totalPago: s.totalPago,
+        });
+      } else {
+        if (!existing.nombreSociedad && s.nombreSociedad) {
+          existing.nombreSociedad = s.nombreSociedad;
+        }
+        if (!existing.responsable && s.responsable) {
+          existing.responsable = s.responsable;
+        }
+        existing.totalPago += s.totalPago;
+      }
+    });
+
+    return Array.from(map.values())
       .sort((a, b) => a.soc - b.soc)
       .map((s) => ({
         value: s.soc.toString(),
-        label: `SOC ${s.soc} - ${s.nombreSociedad || ''}`,
+        label: s.nombreSociedad ? `SOC ${s.soc} - ${s.nombreSociedad}` : `SOC ${s.soc}`,
         sublabel: `Contralor: ${s.responsable} · Declaración: ${formatCurrency(s.totalPago)}`,
       }));
   }, [effectiveRecords]);
 
   // Filter records by Sociedad and Contralor (multi-select)
   const filteredRecords = useMemo(() => {
+    const selectedSocSet = new Set(selectedSocFilters);
     const selectedContralorSet = new Set(selectedContralores);
     return effectiveRecords.filter((item) => {
       const matchSocFilter =
-        selectedSocFilter === 'all' || item.soc.toString() === selectedSocFilter;
+        selectedSocFilters.length === 0 || selectedSocSet.has(item.soc.toString());
       const matchContralor =
         selectedContralores.length === 0 || selectedContralorSet.has(item.responsable);
 
       return matchSocFilter && matchContralor;
     });
-  }, [effectiveRecords, selectedSocFilter, selectedContralores]);
+  }, [effectiveRecords, selectedSocFilters, selectedContralores]);
 
   const sortedRecords = useMemo(() => {
     return [...filteredRecords].sort((a, b) => {
@@ -201,7 +227,7 @@ export const Tablero2Sociedades: React.FC<Tablero2Props> = ({
   const filteredTotals = useMemo(() => {
     const isDefaultUntouched =
       effectiveRecords === SOC_RECORDS &&
-      selectedSocFilter === 'all' &&
+      selectedSocFilters.length === 0 &&
       selectedContralores.length === 0;
 
     if (isDefaultUntouched) {
@@ -248,7 +274,7 @@ export const Tablero2Sociedades: React.FC<Tablero2Props> = ({
       sumKpi: Number(reduced.sumKpi.toFixed(1)),
       avgKpi: filteredRecords.length > 0 ? reduced.sumKpi / filteredRecords.length : 0,
     };
-  }, [effectiveRecords, filteredRecords, selectedSocFilter, selectedContralores]);
+  }, [effectiveRecords, filteredRecords, selectedSocFilters, selectedContralores]);
 
   const justifiedCount = useMemo(() => {
     const socsWithLog = new Set(bitacoraEntries.map((e) => e.soc));
@@ -256,12 +282,12 @@ export const Tablero2Sociedades: React.FC<Tablero2Props> = ({
   }, [filteredRecords, bitacoraEntries]);
 
   const handleResetFilters = () => {
-    setSelectedSocFilter('all');
+    setSelectedSocFilters([]);
     setSelectedContralores([]);
     if (onClearResponsableFilter) onClearResponsableFilter();
   };
 
-  const hasActiveFilters = selectedSocFilter !== 'all' || selectedContralores.length > 0;
+  const hasActiveFilters = selectedSocFilters.length > 0 || selectedContralores.length > 0;
 
   const periodBadgeLabel = useMemo(() => {
     if (selectedPeriods.length === 0) return 'Todos los Periodos';
@@ -338,14 +364,15 @@ export const Tablero2Sociedades: React.FC<Tablero2Props> = ({
               />
             )}
 
-            {/* Filter 2: Sociedad */}
+            {/* Filter 2: Sociedad (Selección múltiple) */}
             <FilterDropdown
               title="Sociedad"
               options={sociedadOptions}
-              selectedValue={selectedSocFilter}
-              onSelect={(val) => setSelectedSocFilter(val)}
+              multiple
+              selectedValues={selectedSocFilters}
+              onSelectMultiple={(vals) => setSelectedSocFilters(vals)}
               allLabel="Todas las Sociedades"
-              allCount={effectiveRecords.length}
+              allCount={sociedadOptions.length}
             />
 
             {/* Filter 3: Contralor (Selección múltiple) */}

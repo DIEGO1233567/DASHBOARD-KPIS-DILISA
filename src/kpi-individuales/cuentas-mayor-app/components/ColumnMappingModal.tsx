@@ -465,7 +465,7 @@ export const ColumnMappingModal: React.FC<ColumnMappingModalProps> = ({
                         <FormattedAccountingNumber value={r.sumaTotal} />
                       </td>
                       <td className="px-3 py-1.5 text-right font-mono font-bold text-[#8A185B]">
-                        {r.calificacion.toFixed(1)}
+                        {typeof r.calificacion === 'number' && !isNaN(r.calificacion) ? r.calificacion.toFixed(1) : '—'}
                       </td>
                     </tr>
                   ))}

@@ -953,12 +953,27 @@ export const IvaReport: React.FC<IvaReportProps> = ({
   const handleTogglePeriodo = (pId: string) => {
     if (pId === 'all' || pId === 'todos') {
       setSelectedTrimestres(['all']);
-    } else {
-      setSelectedTrimestres([pId.toLowerCase()]);
+      setCurrentPageC2(1);
+      setCurrentPageC4(1);
+      return;
     }
+    const normalized = pId.toLowerCase();
+    const enabledMonthIds = mesesList.filter((m) => !m.disabled).map((m) => m.id.toLowerCase());
+    setSelectedTrimestres((prev) => {
+      const withoutAll = prev
+        .filter((p) => p !== 'all' && p !== 'todos')
+        .map((p) => p.toLowerCase());
+      const next = withoutAll.includes(normalized)
+        ? withoutAll.filter((p) => p !== normalized)
+        : [...withoutAll, normalized];
+      if (next.length === 0) return ['all'];
+      if (enabledMonthIds.length > 0 && enabledMonthIds.every((id) => next.includes(id))) {
+        return ['all'];
+      }
+      return next;
+    });
     setCurrentPageC2(1);
     setCurrentPageC4(1);
-    setIsTopTrimestreOpen(false);
   };
 
   const handleToggleSociedad = (socId: string) => {
@@ -2865,7 +2880,7 @@ export const IvaReport: React.FC<IvaReportProps> = ({
                   {/* SEPARADOR Y TÍTULO DE MESES */}
                   <div className="pt-1 px-1 flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase tracking-wider border-t border-slate-100">
                     <span>Meses Disponibles (2026)</span>
-                    <span className="text-[10px] lowercase text-slate-400">clic para filtrar</span>
+                    <span className="text-[10px] lowercase text-slate-400">selección múltiple</span>
                   </div>
 
                   {/* LISTA DE MESES DE ENERO A DICIEMBRE */}

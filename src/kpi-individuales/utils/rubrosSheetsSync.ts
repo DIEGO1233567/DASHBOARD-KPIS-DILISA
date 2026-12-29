@@ -778,6 +778,17 @@ export function parseCreditoMatrix(matrix: unknown[][], sheetTitle: string): Car
     }
   }
 
+  // Ensure every row ID is strictly unique so React table reconciliation never collides
+  const usedCreditoIds = new Map<string, number>();
+  for (let i = 0; i < parsedRows.length; i++) {
+    const baseId = parsedRows[i].id;
+    const seen = usedCreditoIds.get(baseId) ?? 0;
+    usedCreditoIds.set(baseId, seen + 1);
+    if (seen > 0) {
+      parsedRows[i].id = `${baseId}-${seen + 1}`;
+    }
+  }
+
   // Compute availableMonths (only months with real non-zero figures or KPI)
   const availableMonths = ALL_MONTHS_ORDER.filter((m) =>
     parsedRows.some((row) => {

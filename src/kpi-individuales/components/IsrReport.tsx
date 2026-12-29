@@ -306,17 +306,92 @@ export const IsrReport: React.FC<IsrReportProps> = ({
   // =========================================================================
   const [selectedContralores, setSelectedContralores] = useState<string[]>([]);
   const [selectedSociedadIds, setSelectedSociedadIds] = useState<string[]>([]);
-  const [selectedMes, setSelectedMes] = useState<string>('all');
+  const [selectedMeses, setSelectedMeses] = useState<string[]>(['all']);
   const [selectedAnio, setSelectedAnio] = useState<string>('2026');
 
+  const isAllMesesSelected = useMemo(() => {
+    return (
+      selectedMeses.length === 0 ||
+      selectedMeses.includes('all') ||
+      selectedMeses.includes('Todos') ||
+      selectedMeses.includes('acumulado')
+    );
+  }, [selectedMeses]);
+
   const activeIsrPeriodKey = useMemo(() => {
-    if (selectedMes === 'all' || selectedMes === 'Todos' || selectedMes === 'acumulado') {
+    if (isAllMesesSelected) {
       return 'acumulado';
     }
-    return selectedMes.toLowerCase();
-  }, [selectedMes]);
+    if (selectedMeses.length === 1) {
+      return selectedMeses[0].toLowerCase();
+    }
+    return 'multiple';
+  }, [isAllMesesSelected, selectedMeses]);
 
-  const isCurrentIsrPeriodFromDb = Boolean(isrDbPeriods[activeIsrPeriodKey]);
+  const isCurrentIsrPeriodFromDb = isAllMesesSelected
+    ? Boolean(isrDbPeriods['acumulado'])
+    : selectedMeses.some((m) => Boolean(isrDbPeriods[m.toLowerCase()]));
+
+  const formatMesLabel = (mesId: string) => {
+    const clean = mesId.trim().toLowerCase();
+    const map: Record<string, string> = {
+      enero: 'Enero',
+      febrero: 'Febrero',
+      marzo: 'Marzo',
+      abril: 'Abril',
+      mayo: 'Mayo',
+      junio: 'Junio',
+      julio: 'Julio',
+      agosto: 'Agosto',
+      septiembre: 'Septiembre',
+      octubre: 'Octubre',
+      noviembre: 'Noviembre',
+      diciembre: 'Diciembre',
+    };
+    return map[clean] || (mesId.charAt(0).toUpperCase() + mesId.slice(1));
+  };
+
+  const formatMesShort = (mesId: string) => {
+    const clean = mesId.trim().toLowerCase();
+    const map: Record<string, string> = {
+      enero: 'Ene',
+      febrero: 'Feb',
+      marzo: 'Mar',
+      abril: 'Abr',
+      mayo: 'May',
+      junio: 'Jun',
+      julio: 'Jul',
+      agosto: 'Ago',
+      septiembre: 'Sep',
+      octubre: 'Oct',
+      noviembre: 'Nov',
+      diciembre: 'Dic',
+    };
+    return map[clean] || formatMesLabel(mesId).slice(0, 3);
+  };
+
+  const isrPeriodDisplayShort = useMemo(() => {
+    if (isAllMesesSelected) return 'Todos los periodos (acumulado)';
+    if (selectedMeses.length === 1) return `${formatMesLabel(selectedMeses[0])} 2026`;
+    return `${selectedMeses.map(formatMesShort).join(', ')} 2026`;
+  }, [isAllMesesSelected, selectedMeses]);
+
+  const isrPeriodFileTag = useMemo(() => {
+    if (isAllMesesSelected) return 'Acumulado';
+    if (selectedMeses.length === 1) return formatMesLabel(selectedMeses[0]);
+    return selectedMeses.map(formatMesShort).join('_');
+  }, [isAllMesesSelected, selectedMeses]);
+
+  const isrPeriodIdKey = useMemo(() => {
+    if (isAllMesesSelected) return 'acumulado';
+    return selectedMeses.map((m) => m.toLowerCase()).join('-');
+  }, [isAllMesesSelected, selectedMeses]);
+
+  const isrPeriodDisplayBadge = useMemo(() => {
+    if (isAllMesesSelected) return 'Todos los periodos (acumulado)';
+    if (selectedMeses.length === 1) return `Mes de ${formatMesLabel(selectedMeses[0])}`;
+    return `Periodos: ${selectedMeses.map(formatMesShort).join(', ')}`;
+  }, [isAllMesesSelected, selectedMeses]);
 
   // Helpers para selección múltiple
   const handleToggleContralor = (contralorName: string) => {
@@ -628,52 +703,194 @@ export const IsrReport: React.FC<IsrReportProps> = ({
     });
   }, [isrDbPeriods]);
 
+  const handleToggleMes = (mesId: string) => {
+    if (mesId === 'all' || mesId === 'todos' || mesId === 'acumulado') {
+      setSelectedMeses(['all']);
+      return;
+    }
+    const normalized = mesId.toLowerCase();
+    const enabledIds = mesesList.filter((m) => !m.disabled).map((m) => m.id.toLowerCase());
+    setSelectedMeses((prev) => {
+      const withoutAll = prev
+        .filter((p) => p !== 'all' && p !== 'Todos' && p !== 'acumulado')
+        .map((p) => p.toLowerCase());
+      const next = withoutAll.includes(normalized)
+        ? withoutAll.filter((p) => p !== normalized)
+        : [...withoutAll, normalized];
+      if (next.length === 0) return ['all'];
+      if (enabledIds.length > 0 && enabledIds.every((id) => next.includes(id))) {
+        return ['all'];
+      }
+      return next;
+    });
+  };
+
   // =========================================================================
   // DATOS DEL MES ACTIVO (BD DINÁMICA + BASE OFICIAL)
   // =========================================================================
   const currentMonthData = useMemo(() => {
-    const dbOv = isrDbPeriods[activeIsrPeriodKey];
-    if (dbOv?.contralorRows?.length) {
-      const sdoSum = dbOv.contralorRows.reduce((a, b) => a + b.sdo22000001, 0);
-      const diffSum = dbOv.contralorRows.reduce((a, b) => a + b.diferencia, 0);
-      const avgKpi =
-        dbOv.kpi ??
-        dbOv.contralorTotal?.kpi ??
-        Number((dbOv.contralorRows.reduce((a, b) => a + b.kpi, 0) / dbOv.contralorRows.length).toFixed(1));
-      const fallbackTotal: IsrContralorRow = dbOv.contralorTotal || {
-        id: `isr-c-total-${activeIsrPeriodKey}`,
-        rowLabel: 'TOTAL',
-        contralor: 'TOTAL',
-        periodo: selectedMes === 'all' ? 'Acumulado' : selectedMes,
-        mes: selectedMes === 'all' ? 'Acumulado' : selectedMes,
-        sociedadesACargo: dbOv.contralorRows.reduce((a, b) => a + b.sociedadesACargo, 0),
-        provisionIsrAnual: dbOv.contralorRows.reduce((a, b) => a + (b.provisionIsrAnual ?? 0), 0),
-        movimientosConciliacion: dbOv.contralorRows.reduce((a, b) => a + (b.movimientosConciliacion ?? 0), 0),
-        totalMovConciliados: dbOv.contralorRows.reduce((a, b) => a + (b.totalMovConciliados ?? 0), 0),
-        sdo22000001: sdoSum,
-        cta22000001: sdoSum,
-        provPpIsr: dbOv.contralorRows.reduce((a, b) => a + (b.provPpIsr ?? 0), 0),
-        declaracion: dbOv.contralorRows.reduce((a, b) => a + (b.declaracion ?? 0), 0),
-        imptosConsolidacion: null,
-        diferencia: diffSum,
-        diferenciaReal: diffSum,
-        kpi: avgKpi,
-      };
-      return {
-        rows: dbOv.contralorRows,
-        total: fallbackTotal,
-        kpi: fallbackTotal.kpi,
-      };
+    const periodoTexto = isAllMesesSelected
+      ? 'Acumulado'
+      : selectedMeses.map(formatMesLabel).join(', ');
+
+    // Caso 1: Todos (acumulado) o un solo mes seleccionado
+    if (isAllMesesSelected || selectedMeses.length === 1) {
+      const dbOv = isrDbPeriods[activeIsrPeriodKey];
+      if (dbOv?.contralorRows?.length) {
+        const sdoSum = dbOv.contralorRows.reduce((a, b) => a + b.sdo22000001, 0);
+        const diffSum = dbOv.contralorRows.reduce((a, b) => a + b.diferencia, 0);
+        const avgKpi =
+          dbOv.kpi ??
+          dbOv.contralorTotal?.kpi ??
+          Number((dbOv.contralorRows.reduce((a, b) => a + b.kpi, 0) / dbOv.contralorRows.length).toFixed(1));
+        const fallbackTotal: IsrContralorRow = dbOv.contralorTotal || {
+          id: `isr-c-total-${activeIsrPeriodKey}`,
+          rowLabel: 'TOTAL',
+          contralor: 'TOTAL',
+          periodo: periodoTexto,
+          mes: periodoTexto,
+          sociedadesACargo: dbOv.contralorRows.reduce((a, b) => a + b.sociedadesACargo, 0),
+          provisionIsrAnual: dbOv.contralorRows.reduce((a, b) => a + (b.provisionIsrAnual ?? 0), 0),
+          movimientosConciliacion: dbOv.contralorRows.reduce((a, b) => a + (b.movimientosConciliacion ?? 0), 0),
+          totalMovConciliados: dbOv.contralorRows.reduce((a, b) => a + (b.totalMovConciliados ?? 0), 0),
+          sdo22000001: sdoSum,
+          cta22000001: sdoSum,
+          provPpIsr: dbOv.contralorRows.reduce((a, b) => a + (b.provPpIsr ?? 0), 0),
+          declaracion: dbOv.contralorRows.reduce((a, b) => a + (b.declaracion ?? 0), 0),
+          imptosConsolidacion: null,
+          diferencia: diffSum,
+          diferenciaReal: diffSum,
+          kpi: avgKpi,
+        };
+        return {
+          rows: dbOv.contralorRows,
+          total: fallbackTotal,
+          kpi: fallbackTotal.kpi,
+        };
+      }
+    } else {
+      // Caso 2: Múltiples meses seleccionados -> agregar por contralor
+      const selectedPeriodsData = selectedMeses
+        .map((m) => isrDbPeriods[m.toLowerCase()])
+        .filter((d): d is NonNullable<typeof d> => Boolean(d?.contralorRows?.length));
+
+      if (selectedPeriodsData.length > 0) {
+        const grouped = new Map<
+          string,
+          {
+            base: IsrContralorRow;
+            sociedadesMax: number;
+            provisionIsrAnual: number;
+            movimientosConciliacion: number;
+            totalMovConciliados: number;
+            sdo22000001: number;
+            provPpIsr: number;
+            declaracion: number;
+            imptosSum: number;
+            imptosCount: number;
+            diferencia: number;
+            kpiSum: number;
+            kpiCount: number;
+          }
+        >();
+
+        selectedPeriodsData.forEach((pd) => {
+          pd.contralorRows.forEach((row) => {
+            const key = row.rowLabel;
+            const existing = grouped.get(key);
+            if (!existing) {
+              grouped.set(key, {
+                base: row,
+                sociedadesMax: row.sociedadesACargo,
+                provisionIsrAnual: row.provisionIsrAnual ?? 0,
+                movimientosConciliacion: row.movimientosConciliacion ?? 0,
+                totalMovConciliados: row.totalMovConciliados ?? 0,
+                sdo22000001: row.sdo22000001,
+                provPpIsr: row.provPpIsr ?? 0,
+                declaracion: row.declaracion ?? 0,
+                imptosSum: row.imptosConsolidacion ?? 0,
+                imptosCount: row.imptosConsolidacion !== null && row.imptosConsolidacion !== undefined ? 1 : 0,
+                diferencia: row.diferencia,
+                kpiSum: row.kpi,
+                kpiCount: 1,
+              });
+            } else {
+              existing.sociedadesMax = Math.max(existing.sociedadesMax, row.sociedadesACargo);
+              existing.provisionIsrAnual += row.provisionIsrAnual ?? 0;
+              existing.movimientosConciliacion += row.movimientosConciliacion ?? 0;
+              existing.totalMovConciliados += row.totalMovConciliados ?? 0;
+              existing.sdo22000001 += row.sdo22000001;
+              existing.provPpIsr += row.provPpIsr ?? 0;
+              existing.declaracion += row.declaracion ?? 0;
+              if (row.imptosConsolidacion !== null && row.imptosConsolidacion !== undefined) {
+                existing.imptosSum += row.imptosConsolidacion;
+                existing.imptosCount += 1;
+              }
+              existing.diferencia += row.diferencia;
+              existing.kpiSum += row.kpi;
+              existing.kpiCount += 1;
+            }
+          });
+        });
+
+        const rows: IsrContralorRow[] = Array.from(grouped.values()).map((g) => ({
+          ...g.base,
+          id: `isr-c-multi-${isrPeriodIdKey}-${g.base.rowLabel}`,
+          periodo: periodoTexto,
+          mes: periodoTexto,
+          sociedadesACargo: g.sociedadesMax,
+          provisionIsrAnual: g.provisionIsrAnual,
+          movimientosConciliacion: g.movimientosConciliacion,
+          totalMovConciliados: g.totalMovConciliados,
+          sdo22000001: g.sdo22000001,
+          cta22000001: g.sdo22000001,
+          provPpIsr: g.provPpIsr,
+          declaracion: g.declaracion,
+          imptosConsolidacion: g.imptosCount > 0 ? g.imptosSum : null,
+          diferencia: g.diferencia,
+          diferenciaReal: g.diferencia,
+          kpi: Number((g.kpiSum / g.kpiCount).toFixed(1)),
+        }));
+
+        const sdoSum = rows.reduce((a, b) => a + b.sdo22000001, 0);
+        const diffSum = rows.reduce((a, b) => a + b.diferencia, 0);
+        const avgKpi =
+          rows.length > 0
+            ? Number((rows.reduce((a, b) => a + b.kpi, 0) / rows.length).toFixed(1))
+            : 0;
+
+        const total: IsrContralorRow = {
+          id: `isr-c-total-${isrPeriodIdKey}`,
+          rowLabel: 'TOTAL',
+          contralor: 'TOTAL',
+          periodo: periodoTexto,
+          mes: periodoTexto,
+          sociedadesACargo: rows.reduce((a, b) => a + b.sociedadesACargo, 0),
+          provisionIsrAnual: rows.reduce((a, b) => a + (b.provisionIsrAnual ?? 0), 0),
+          movimientosConciliacion: rows.reduce((a, b) => a + (b.movimientosConciliacion ?? 0), 0),
+          totalMovConciliados: rows.reduce((a, b) => a + (b.totalMovConciliados ?? 0), 0),
+          sdo22000001: sdoSum,
+          cta22000001: sdoSum,
+          provPpIsr: rows.reduce((a, b) => a + (b.provPpIsr ?? 0), 0),
+          declaracion: rows.reduce((a, b) => a + (b.declaracion ?? 0), 0),
+          imptosConsolidacion: null,
+          diferencia: diffSum,
+          diferenciaReal: diffSum,
+          kpi: avgKpi,
+        };
+
+        return { rows, total, kpi: total.kpi };
+      }
     }
 
     return {
       rows: [],
       total: {
-        id: `isr-c-total-${activeIsrPeriodKey}`,
+        id: `isr-c-total-${isrPeriodIdKey}`,
         rowLabel: 'TOTAL',
         contralor: 'TOTAL',
-        periodo: selectedMes === 'all' ? 'Acumulado' : selectedMes,
-        mes: selectedMes === 'all' ? 'Acumulado' : selectedMes,
+        periodo: periodoTexto,
+        mes: periodoTexto,
         sociedadesACargo: 0,
         provisionIsrAnual: 0,
         movimientosConciliacion: 0,
@@ -689,48 +906,128 @@ export const IsrReport: React.FC<IsrReportProps> = ({
       },
       kpi: 0,
     };
-  }, [isrDbPeriods, activeIsrPeriodKey, selectedMes]);
+  }, [isrDbPeriods, activeIsrPeriodKey, isAllMesesSelected, selectedMeses, isrPeriodIdKey]);
 
   const currentMonthSociedadRows = useMemo(() => {
-    const dbOv = isrDbPeriods[activeIsrPeriodKey];
-    if (dbOv?.sociedadRows?.length) {
-      return dbOv.sociedadRows;
+    if (isAllMesesSelected || selectedMeses.length === 1) {
+      const dbOv = isrDbPeriods[activeIsrPeriodKey];
+      if (dbOv?.sociedadRows?.length) {
+        return dbOv.sociedadRows;
+      }
+      return [];
     }
-    return [];
-  }, [isrDbPeriods, activeIsrPeriodKey]);
+
+    const periodoTexto = selectedMeses.map(formatMesLabel).join(', ');
+    const selectedPeriodsData = selectedMeses
+      .map((m) => isrDbPeriods[m.toLowerCase()])
+      .filter((d): d is NonNullable<typeof d> => Boolean(d?.sociedadRows?.length));
+
+    if (selectedPeriodsData.length === 0) return [];
+
+    const grouped = new Map<
+      string,
+      {
+        base: IsrSociedadRow;
+        sdo22000001: number;
+        provisionIsrAnual: number;
+        movimientosConciliacion: number;
+        totalMovConciliados: number;
+        provPpIsr: number;
+        declaracion: number;
+        diferencia: number;
+        kpiSum: number;
+        kpiCount: number;
+      }
+    >();
+
+    selectedPeriodsData.forEach((pd) => {
+      pd.sociedadRows.forEach((row) => {
+        const key = String(row.numSociedad).trim();
+        const existing = grouped.get(key);
+        if (!existing) {
+          grouped.set(key, {
+            base: row,
+            sdo22000001: row.sdo22000001 ?? row.cta22000001 ?? 0,
+            provisionIsrAnual: row.provisionIsrAnual ?? 0,
+            movimientosConciliacion: row.movimientosConciliacion ?? 0,
+            totalMovConciliados: row.totalMovConciliados ?? 0,
+            provPpIsr: row.provPpIsr ?? 0,
+            declaracion: row.declaracion ?? 0,
+            diferencia: row.diferencia ?? row.diferenciaReal ?? 0,
+            kpiSum: row.kpi,
+            kpiCount: 1,
+          });
+        } else {
+          existing.sdo22000001 += row.sdo22000001 ?? row.cta22000001 ?? 0;
+          existing.provisionIsrAnual += row.provisionIsrAnual ?? 0;
+          existing.movimientosConciliacion += row.movimientosConciliacion ?? 0;
+          existing.totalMovConciliados += row.totalMovConciliados ?? 0;
+          existing.provPpIsr += row.provPpIsr ?? 0;
+          existing.declaracion += row.declaracion ?? 0;
+          existing.diferencia += row.diferencia ?? row.diferenciaReal ?? 0;
+          existing.kpiSum += row.kpi;
+          existing.kpiCount += 1;
+        }
+      });
+    });
+
+    return Array.from(grouped.values()).map((g) => ({
+      ...g.base,
+      id: `isr-soc-multi-${isrPeriodIdKey}-${g.base.numSociedad}`,
+      periodo: periodoTexto,
+      mes: periodoTexto,
+      sdo22000001: g.sdo22000001,
+      cta22000001: g.sdo22000001,
+      provisionIsrAnual: g.provisionIsrAnual,
+      movimientosConciliacion: g.movimientosConciliacion,
+      totalMovConciliados: g.totalMovConciliados,
+      provPpIsr: g.provPpIsr,
+      declaracion: g.declaracion,
+      diferencia: g.diferencia,
+      diferenciaReal: g.diferencia,
+      kpi: Number((g.kpiSum / g.kpiCount).toFixed(1)),
+    }));
+  }, [isrDbPeriods, activeIsrPeriodKey, isAllMesesSelected, selectedMeses, isrPeriodIdKey]);
 
   const currentMonthSociedadTotal = useMemo<IsrSociedadRow>(() => {
-    const dbOv = isrDbPeriods[activeIsrPeriodKey];
-    if (dbOv?.sociedadTotal) {
-      return dbOv.sociedadTotal;
+    const periodoTexto = isAllMesesSelected
+      ? 'Acumulado'
+      : selectedMeses.map(formatMesLabel).join(', ');
+
+    if (isAllMesesSelected || selectedMeses.length === 1) {
+      const dbOv = isrDbPeriods[activeIsrPeriodKey];
+      if (dbOv?.sociedadTotal) {
+        return dbOv.sociedadTotal;
+      }
     }
-    if (dbOv?.sociedadRows?.length) {
-      const sdoSum = dbOv.sociedadRows.reduce((a, b) => a + b.sdo22000001, 0);
-      const diffSum = dbOv.sociedadRows.reduce((a, b) => a + b.diferencia, 0);
+
+    if (currentMonthSociedadRows.length > 0) {
+      const sdoSum = currentMonthSociedadRows.reduce((a, b) => a + (b.sdo22000001 ?? b.cta22000001 ?? 0), 0);
+      const diffSum = currentMonthSociedadRows.reduce((a, b) => a + (b.diferencia ?? b.diferenciaReal ?? 0), 0);
       return {
-        id: `isr-soc-total-${activeIsrPeriodKey}`,
+        id: `isr-soc-total-${isrPeriodIdKey}`,
         numSociedad: 'Total',
         razonSocial: '',
-        periodo: selectedMes === 'all' ? 'Acumulado' : selectedMes,
-        mes: selectedMes === 'all' ? 'Acumulado' : selectedMes,
+        periodo: periodoTexto,
+        mes: periodoTexto,
         sdo22000001: sdoSum,
         cta22000001: sdoSum,
-        provisionIsrAnual: dbOv.sociedadRows.reduce((a, b) => a + (b.provisionIsrAnual ?? 0), 0),
-        movimientosConciliacion: dbOv.sociedadRows.reduce((a, b) => a + (b.movimientosConciliacion ?? 0), 0),
-        totalMovConciliados: dbOv.sociedadRows.reduce((a, b) => a + (b.totalMovConciliados ?? 0), 0),
-        provPpIsr: dbOv.sociedadRows.reduce((a, b) => a + (b.provPpIsr ?? 0), 0),
-        declaracion: dbOv.sociedadRows.reduce((a, b) => a + (b.declaracion ?? 0), 0),
+        provisionIsrAnual: currentMonthSociedadRows.reduce((a, b) => a + (b.provisionIsrAnual ?? 0), 0),
+        movimientosConciliacion: currentMonthSociedadRows.reduce((a, b) => a + (b.movimientosConciliacion ?? 0), 0),
+        totalMovConciliados: currentMonthSociedadRows.reduce((a, b) => a + (b.totalMovConciliados ?? 0), 0),
+        provPpIsr: currentMonthSociedadRows.reduce((a, b) => a + (b.provPpIsr ?? 0), 0),
+        declaracion: currentMonthSociedadRows.reduce((a, b) => a + (b.declaracion ?? 0), 0),
         diferencia: diffSum,
         diferenciaReal: diffSum,
-        kpi: Number((dbOv.sociedadRows.reduce((a, b) => a + b.kpi, 0) / dbOv.sociedadRows.length).toFixed(1)),
+        kpi: Number((currentMonthSociedadRows.reduce((a, b) => a + b.kpi, 0) / currentMonthSociedadRows.length).toFixed(1)),
       };
     }
     return {
-      id: `isr-soc-total-${activeIsrPeriodKey}`,
+      id: `isr-soc-total-${isrPeriodIdKey}`,
       numSociedad: 'Total',
       razonSocial: '',
-      periodo: selectedMes === 'all' ? 'Acumulado' : selectedMes,
-      mes: selectedMes === 'all' ? 'Acumulado' : selectedMes,
+      periodo: periodoTexto,
+      mes: periodoTexto,
       sdo22000001: 0,
       cta22000001: 0,
       provisionIsrAnual: 0,
@@ -742,7 +1039,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
       diferenciaReal: 0,
       kpi: 0,
     };
-  }, [isrDbPeriods, activeIsrPeriodKey, selectedMes]);
+  }, [isrDbPeriods, activeIsrPeriodKey, isAllMesesSelected, selectedMeses, isrPeriodIdKey, currentMonthSociedadRows]);
 
   const contraloresList = useMemo(() => {
     return Array.from(new Set(currentMonthData.rows.map((r) => r.rowLabel))).sort();
@@ -866,11 +1163,11 @@ export const IsrReport: React.FC<IsrReportProps> = ({
         : currentMonthData.kpi;
 
     return {
-      id: `isr-c-total-${selectedMes.toLowerCase()}`,
+      id: `isr-c-total-${isrPeriodIdKey}`,
       rowLabel: 'TOTAL',
       contralor: 'TOTAL',
-      periodo: selectedMes,
-      mes: selectedMes,
+      periodo: isrPeriodDisplayShort,
+      mes: isrPeriodDisplayShort,
       sociedadesACargo,
       provisionIsrAnual,
       movimientosConciliacion,
@@ -883,7 +1180,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
       diferenciaReal: diferencia,
       kpi: isAllContralores ? currentMonthData.kpi : avgKpi,
     };
-  }, [filteredContralorRows, effectiveContralores, selectedMes, currentMonthData, contralorSearch, selectedSociedadIds.length]);
+  }, [filteredContralorRows, effectiveContralores, isrPeriodIdKey, isrPeriodDisplayShort, currentMonthData, contralorSearch, selectedSociedadIds.length]);
 
   // =========================================================================
   // FILTRADO Y ORDENAMIENTO - TABLERO 2: DETALLE POR SOCIEDAD (IMÁGENES 1 & 2)
@@ -966,11 +1263,11 @@ export const IsrReport: React.FC<IsrReportProps> = ({
         : 0;
 
     return {
-      id: `isr-soc-total-${selectedMes.toLowerCase()}`,
+      id: `isr-soc-total-${isrPeriodIdKey}`,
       numSociedad: 'Total',
       razonSocial: '',
-      periodo: selectedMes,
-      mes: selectedMes,
+      periodo: isrPeriodDisplayShort,
+      mes: isrPeriodDisplayShort,
       sdo22000001,
       cta22000001: sdo22000001,
       provisionIsrAnual,
@@ -983,7 +1280,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
       kpi: avgKpi,
       contralor: '',
     };
-  }, [filteredSociedadRows, currentMonthSociedadRows.length, currentMonthSociedadTotal, selectedMes, sociedadSearch, selectedContralores.length, selectedSociedadIds.length]);
+  }, [filteredSociedadRows, currentMonthSociedadRows.length, currentMonthSociedadTotal, isrPeriodIdKey, isrPeriodDisplayShort, sociedadSearch, selectedContralores.length, selectedSociedadIds.length]);
 
   const justifiedContraloresCount = useMemo(() => {
     return filteredContralorRows.filter((r) => !!justificaciones[r.rowLabel]).length;
@@ -1016,7 +1313,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
         'Sociedad': row.numSociedad,
         'Razón Social': row.razonSocial,
         'Contralor Evaluado': row.contralor || 'Sin contralor',
-        'Mes / Periodo': `${selectedMes} 2026`,
+        'Mes / Periodo': isrPeriodDisplayShort,
         'Provisión ISR Anual (MXN)': Math.round(row.provisionIsrAnual ?? 0),
         'Movimientos en Conciliación (MXN)': Math.round(row.movimientosConciliacion ?? 0),
         'Total Mov Conciliados (MXN)': Math.round(row.totalMovConciliados ?? 0),
@@ -1073,8 +1370,8 @@ export const IsrReport: React.FC<IsrReportProps> = ({
     ];
 
     const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, `Bitacora_ISR_${selectedMes}_2026`);
-    XLSX.writeFile(workbook, `Bitacora_Conciliacion_ISR_${selectedMes}_2026.xlsx`);
+    XLSX.utils.book_append_sheet(workbook, worksheet, `Bitacora_ISR_${isrPeriodFileTag}_2026`.slice(0, 31));
+    XLSX.writeFile(workbook, `Bitacora_Conciliacion_ISR_${isrPeriodFileTag}_2026.xlsx`);
   };
 
   // =========================================================================
@@ -1128,7 +1425,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
   const handleClearAllFilters = () => {
     setSelectedContralores([]);
     setSelectedSociedadIds([]);
-    setSelectedMes('all');
+    setSelectedMeses(['all']);
     setSelectedAnio('2026');
     setContralorSearch('');
     setSociedadSearch('');
@@ -1139,17 +1436,20 @@ export const IsrReport: React.FC<IsrReportProps> = ({
   const hasActiveFilters =
     (selectedContralores.length > 0 && !selectedContralores.includes('all')) ||
     (selectedSociedadIds.length > 0 && !selectedSociedadIds.includes('all')) ||
-    selectedMes !== 'all' ||
+    !isAllMesesSelected ||
     selectedAnio !== '2026' ||
     contralorSearch.trim() !== '' ||
     sociedadSearch.trim() !== '';
 
   const isrPeriodLabel = useMemo(() => {
-    if (selectedMes === 'all' || selectedMes === 'Todos' || selectedMes === 'acumulado') {
+    if (isAllMesesSelected) {
       return 'Acumulado (Todos los Periodos)';
     }
-    return `Mes de ${selectedMes}`;
-  }, [selectedMes]);
+    if (selectedMeses.length === 1) {
+      return `Mes de ${formatMesLabel(selectedMeses[0])}`;
+    }
+    return `Periodos: ${selectedMeses.map(formatMesLabel).join(', ')}`;
+  }, [isAllMesesSelected, selectedMeses]);
 
   const handleExportIsr = (exportMode: 'complete' | 'contralor' | 'sociedad' = 'complete') => {
     exportIsrPdf({
@@ -1343,7 +1643,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
             <span className="text-[11px] text-slate-500 font-semibold">/ 3.0 Meta</span>
           </div>
           <p className="text-[10px] text-slate-500 leading-tight">
-            {selectedMes === 'all' ? 'Todos los periodos (acumulado)' : `Mes de ${selectedMes}`} • Año {selectedAnio === 'all' ? 'Todos los Años' : selectedAnio}
+            {isrPeriodDisplayBadge} • Año {selectedAnio === 'all' ? 'Todos los Años' : selectedAnio}
           </p>
         </div>
 
@@ -1466,12 +1766,12 @@ export const IsrReport: React.FC<IsrReportProps> = ({
               </span>
             )}
 
-            {selectedMes !== 'all' && (
+            {!isAllMesesSelected && (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-pink-300 text-[#96004D] font-bold shadow-2xs">
-                Mes: {selectedMes}
+                Periodo ({selectedMeses.length}): {selectedMeses.map(formatMesShort).join(', ')}
                 <button
                   type="button"
-                  onClick={() => setSelectedMes('all')}
+                  onClick={() => setSelectedMeses(['all'])}
                   className="hover:text-red-600 cursor-pointer ml-0.5"
                   title="Restablecer a Todos los periodos"
                 >
@@ -1604,7 +1904,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
                     type="button"
                     onClick={handleDownloadBitacoraExcel}
                     className="inline-flex items-center justify-center w-8 h-7 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs hover:shadow-xs transition-all cursor-pointer active:scale-95"
-                    title={`Descargar bitácora completa de ${selectedMes} 2026 en Excel con fechas de acceso y correos`}
+                    title={`Descargar bitácora completa de ${isrPeriodDisplayShort} en Excel con fechas de acceso y correos`}
                     aria-label="Descargar bitácora en Excel"
                   >
                     <Download className="w-4 h-4" />
@@ -1724,9 +2024,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
                     className="mt-1.5 w-full bg-white border border-slate-200 rounded-full px-3.5 py-1.5 flex items-center justify-between shadow-xs hover:border-[#D4006E] transition-all cursor-pointer group"
                   >
                     <span className="text-xs sm:text-sm font-bold text-slate-800 truncate pr-1">
-                      {selectedMes === 'all'
-                        ? 'Todos los periodos (acumulado)'
-                        : `${selectedMes} 2026`}
+                      {isrPeriodDisplayShort}
                     </span>
                     {isTopMesOpen ? (
                       <ChevronUp className="w-3.5 h-3.5 text-slate-800 shrink-0 stroke-[2.5]" />
@@ -1753,14 +2051,13 @@ export const IsrReport: React.FC<IsrReportProps> = ({
 
                     {/* 1. OPCIÓN ACUMULADA: TODOS LOS PERIODOS */}
                     {(() => {
-                      const isTodosSelected = selectedMes === 'all';
+                      const isTodosSelected = isAllMesesSelected;
 
                       return (
                         <button
                           type="button"
                           onClick={() => {
-                            setSelectedMes('all');
-                            setIsTopMesOpen(false);
+                            handleToggleMes('all');
                           }}
                           className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl border transition-all cursor-pointer ${
                             isTodosSelected
@@ -1821,13 +2118,17 @@ export const IsrReport: React.FC<IsrReportProps> = ({
                     {/* SEPARADOR Y TÍTULO DE MESES */}
                     <div className="pt-1 px-1 flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase tracking-wider border-t border-slate-100">
                       <span>Meses Disponibles (2026)</span>
-                      <span className="text-[10px] lowercase text-slate-400">clic para filtrar</span>
+                      <span className="text-[10px] lowercase text-slate-400">selección múltiple</span>
                     </div>
 
                     {/* LISTA DE MESES DE ENERO A DICIEMBRE */}
                     <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
                       {mesesList.map((m) => {
-                        const isSelected = selectedMes.toLowerCase() === m.id.toLowerCase() || selectedMes.toLowerCase() === m.label.toLowerCase();
+                        const isSelected =
+                          !isAllMesesSelected &&
+                          selectedMeses.some(
+                            (sm) => sm.toLowerCase() === m.id.toLowerCase() || sm.toLowerCase() === m.label.toLowerCase()
+                          );
 
                         if (m.disabled) {
                           return (
@@ -1862,8 +2163,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
                             key={m.id}
                             type="button"
                             onClick={() => {
-                              setSelectedMes(m.label);
-                              setIsTopMesOpen(false);
+                              handleToggleMes(m.id);
                             }}
                             className={`w-full flex items-center justify-between px-3.5 py-2 rounded-xl border transition-all cursor-pointer text-left ${
                               isSelected
@@ -1908,6 +2208,24 @@ export const IsrReport: React.FC<IsrReportProps> = ({
                           </button>
                         );
                       })}
+                    </div>
+
+                    {/* BOTÓN LISTO */}
+                    <div className="flex justify-between items-center pt-2 pb-0.5 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleMes('all')}
+                        className="text-xs text-slate-600 hover:text-[#8A185B] underline font-semibold cursor-pointer"
+                      >
+                        Restablecer a Acumulado
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsTopMesOpen(false)}
+                        className="bg-[#8A185B] hover:bg-[#721049] text-white font-extrabold text-xs sm:text-sm px-5 py-1.5 rounded-xl shadow-xs transition-colors cursor-pointer"
+                      >
+                        Listo
+                      </button>
                     </div>
                   </div>
                 )}
@@ -2615,7 +2933,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-pink-50 border border-pink-200 text-[#8A185B] text-[11px] font-bold">
                     <Calendar className="w-3 h-3 text-[#8A185B]" />
-                    {selectedMes === 'all' ? 'Todos los periodos (acumulado)' : `${selectedMes} 2026`}
+                    {isrPeriodDisplayShort}
                   </span>
 
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-bold">
@@ -3335,7 +3653,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
                     <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-[#661144] border border-white/30">
                       Bitácora de Justificación
                     </span>
-                    <span className="text-xs text-pink-200 font-medium">Mes de {selectedMes} 2026</span>
+                    <span className="text-xs text-pink-200 font-medium">{isrPeriodDisplayShort}</span>
                   </div>
                   <h3 className="text-lg sm:text-xl font-black text-white tracking-wide mt-0.5">
                     {selectedContralorForJustificacion.rowLabel}
@@ -3607,7 +3925,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
                     type="button"
                     onClick={handleDownloadBitacoraExcel}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors cursor-pointer"
-                    title={`Descargar bitácora de ${selectedMes} 2026 en Excel`}
+                    title={`Descargar bitácora de ${isrPeriodDisplayShort} en Excel`}
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Descargar Bitácora (Excel)</span>

@@ -144,20 +144,88 @@ export const AreaResponsableTable: React.FC<AreaResponsableTableProps> = ({
 
   const isSocMode = viewMode === 'areaSociedad';
 
-  // Available unique years
+  // Normalize helpers matching computeAreaResponsableSummary
+  const getRecordYearValues = (r: AsociadoRecord): string[] => {
+    const years: string[] = [];
+    if (r.ejercicio) years.push(String(r.ejercicio));
+    else if (r.periodo) {
+      const m = r.periodo.match(/\d{4}/);
+      if (m) years.push(m[0]);
+    }
+    return years;
+  };
+
+  const getRecordArea = (r: AsociadoRecord): string =>
+    String(r.areaResponsable || 'Sin Área').replace(/\s+/g, ' ').trim();
+
+  const getRecordContralor = (r: AsociadoRecord): string =>
+    String(r.contralor || r.responsable || 'Sin Contralor').replace(/\s+/g, ' ').trim();
+
+  const getRecordSocFormatted = (r: AsociadoRecord): string => {
+    const soc = String(r.soc || 'Sin Sociedad').trim();
+    const nombreSociedad = r.nombreSociedad ? String(r.nombreSociedad).trim() : undefined;
+    return formatSociedadWithNombre(soc, nombreSociedad);
+  };
+
+  const matchesFacets = (
+    r: AsociadoRecord,
+    exclude?: 'anio' | 'periodo' | 'area' | 'contralor' | 'sociedad'
+  ): boolean => {
+    if (exclude !== 'anio' && selectedAnios.length > 0) {
+      const matchesAnio =
+        (r.ejercicio && selectedAnios.includes(String(r.ejercicio))) ||
+        (r.periodo && selectedAnios.some(a => r.periodo!.includes(a)));
+      if (!matchesAnio) return false;
+    }
+
+    if (exclude !== 'periodo' && selectedPeriodos.length > 0) {
+      const q = getQuarterFromRecord(r);
+      const matchesPeriod =
+        (q !== null && selectedPeriodos.includes(q)) ||
+        (!!r.quarter && selectedPeriodos.includes(r.quarter));
+      if (!matchesPeriod) return false;
+    }
+
+    if (exclude !== 'area' && selectedAreas.length > 0) {
+      if (!selectedAreas.includes(getRecordArea(r))) return false;
+    }
+
+    if (!isSocMode && exclude !== 'contralor' && selectedContralores.length > 0) {
+      if (!selectedContralores.includes(getRecordContralor(r))) return false;
+    }
+
+    if (isSocMode && exclude !== 'sociedad' && selectedSociedades.length > 0) {
+      const socRaw = String(r.soc || '').trim();
+      const socFormatted = getRecordSocFormatted(r);
+      const matchesSoc = selectedSociedades.some(
+        s => s === socFormatted || (socRaw && (s.includes(socRaw) || socRaw.includes(s)))
+      );
+      if (!matchesSoc) return false;
+    }
+
+    return true;
+  };
+
+  // Available unique years (dynamic based on other active filters)
   const availableAnios = useMemo(() => {
-    if (!records) return [];
-    const set = new Set<string>();
+    if (!records || records.length === 0) return [];
+    const set = new Set<string>(selectedAnios);
     records.forEach(r => {
-      if (r.ejercicio) set.add(String(r.ejercicio));
-      else if (r.periodo) {
-        const m = r.periodo.match(/\d{4}/);
-        if (m) set.add(m[0]);
-      }
+      if (!matchesFacets(r, 'anio')) return;
+      getRecordYearValues(r).forEach(y => set.add(y));
     });
+    if (set.size === 0) {
+      records.forEach(r => getRecordYearValues(r).forEach(y => set.add(y)));
+    }
     if (set.size === 0) set.add('2026');
     return Array.from(set).sort().reverse();
-  }, [records]);
+  }, [records, selectedAnios, selectedPeriodos, selectedAreas, selectedContralores, selectedSociedades, isSocMode]);
+
+  // Records available for PeriodDropdown (dynamic based on other active filters)
+  const recordsForPeriodo = useMemo(() => {
+    if (!records || records.length === 0) return [];
+    return records.filter(r => matchesFacets(r, 'periodo'));
+  }, [records, selectedAnios, selectedAreas, selectedContralores, selectedSociedades, isSocMode]);
 
   // Compute active base summaries taking into account local year, quarter and viewMode filters
   const activeSummaries = useMemo(() => {
@@ -182,47 +250,62 @@ export const AreaResponsableTable: React.FC<AreaResponsableTableProps> = ({
     return initialSummaries || [];
   }, [records, initialSummaries, selectedAnios, selectedPeriodos, viewMode]);
 
-  // Unique list of areas for filter dropdown
+  // Unique list of areas for filter dropdown (dynamic based on other active filters)
   const uniqueAreas = useMemo(() => {
-    const set = new Set<string>(activeSummaries.map(s => s.areaResponsable));
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
-  }, [activeSummaries]);
-
-  // Unique list of contralores for filter dropdown
-  const uniqueContralores = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(selectedAreas);
     if (records && records.length > 0) {
       records.forEach(r => {
-        const c = r.contralor || r.responsable;
-        if (c) set.add(String(c).trim());
+        if (!matchesFacets(r, 'area')) return;
+        set.add(getRecordArea(r));
       });
     } else {
       activeSummaries.forEach(s => {
+        if (!isSocMode && selectedContralores.length > 0 && !selectedContralores.includes(s.contralor || s.responsable || '')) return;
+        if (isSocMode && selectedSociedades.length > 0 && !(s.soc && selectedSociedades.some(sc => sc.includes(s.soc!) || s.soc!.includes(sc)))) return;
+        set.add(s.areaResponsable);
+      });
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [records, activeSummaries, selectedAnios, selectedPeriodos, selectedAreas, selectedContralores, selectedSociedades, isSocMode]);
+
+  // Unique list of contralores for filter dropdown (dynamic based on other active filters)
+  const uniqueContralores = useMemo(() => {
+    const set = new Set<string>(selectedContralores);
+    if (records && records.length > 0) {
+      records.forEach(r => {
+        if (!matchesFacets(r, 'contralor')) return;
+        const c = getRecordContralor(r);
+        if (c) set.add(c);
+      });
+    } else {
+      activeSummaries.forEach(s => {
+        if (selectedAreas.length > 0 && !selectedAreas.includes(s.areaResponsable)) return;
         const c = s.contralor || s.responsable;
         if (c) set.add(c);
       });
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
-  }, [records, activeSummaries]);
+  }, [records, activeSummaries, selectedAnios, selectedPeriodos, selectedAreas, selectedContralores, selectedSociedades, isSocMode]);
 
-  // Unique list of sociedades for filter dropdown
+  // Unique list of sociedades for filter dropdown (dynamic based on other active filters)
   const uniqueSociedades = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(selectedSociedades);
     if (records && records.length > 0) {
       records.forEach(r => {
+        if (!matchesFacets(r, 'sociedad')) return;
         if (r.soc) {
-          const formatted = formatSociedadWithNombre(r.soc, r.nombreSociedad);
-          set.add(formatted);
+          set.add(getRecordSocFormatted(r));
         }
       });
     } else {
       activeSummaries.forEach(s => {
+        if (selectedAreas.length > 0 && !selectedAreas.includes(s.areaResponsable)) return;
         if (s.soc) set.add(s.soc);
         s.sociedadesList?.forEach(soc => set.add(soc));
       });
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
-  }, [records, activeSummaries]);
+  }, [records, activeSummaries, selectedAnios, selectedPeriodos, selectedAreas, selectedContralores, selectedSociedades, isSocMode]);
 
   // Filtered by search, area, contralor, and sociedad
   const filteredData = useMemo(() => {
@@ -242,15 +325,15 @@ export const AreaResponsableTable: React.FC<AreaResponsableTableProps> = ({
       );
       
       const matchesArea = selectedAreas.length === 0 || selectedAreas.includes(row.areaResponsable);
-      const matchesContralor = selectedContralores.length === 0 || 
+      const matchesContralor = isSocMode || selectedContralores.length === 0 || 
         selectedContralores.includes(row.contralor || row.responsable || '');
-      const matchesSociedad = selectedSociedades.length === 0 || 
-        (row.soc && selectedSociedades.some(s => s.includes(row.soc!) || row.soc!.includes(s))) ||
+      const matchesSociedad = !isSocMode || selectedSociedades.length === 0 || 
+        (row.soc && selectedSociedades.some(s => s === row.soc || s.includes(row.soc!) || row.soc!.includes(s))) ||
         (row.sociedadesList && row.sociedadesList.some(s => selectedSociedades.includes(s)));
 
       return matchesSearch && matchesArea && matchesContralor && matchesSociedad;
     });
-  }, [activeSummaries, search, selectedAreas, selectedContralores, selectedSociedades]);
+  }, [activeSummaries, search, selectedAreas, selectedContralores, selectedSociedades, isSocMode]);
 
   // Sorted data
   const sortedData = useMemo(() => {
@@ -348,7 +431,7 @@ export const AreaResponsableTable: React.FC<AreaResponsableTableProps> = ({
       if ((row.kpiCount ?? 0) > 0 && row.kpiSum !== undefined) {
         totalKpiSum += row.kpiSum;
         totalKpiCount += row.kpiCount!;
-      } else if (row.kpiProm > 0) {
+      } else if (typeof row.kpiProm === 'number' && !isNaN(row.kpiProm) && row.kpiProm >= 0 && (row.kpiCount === undefined || row.kpiCount > 0)) {
         totalKpiSum += row.kpiProm * weight;
         totalKpiCount += weight;
       }
@@ -452,7 +535,7 @@ export const AreaResponsableTable: React.FC<AreaResponsableTableProps> = ({
           ? `Asociados (Deudores y Acreedores) - Área Responsable y Sociedad (${activeQ})`
           : `Asociados (Deudores y Acreedores) - Área Responsable, Contralor y Trimestre ${activeQ}`,
         quarter: activeQ,
-        globalQ3: totals.avgQ3 ?? 2.3,
+        globalQ3: totals.avgQ3 ?? 0,
         globalKpi: totals.globalKpiProm
       }
     );
@@ -586,7 +669,7 @@ export const AreaResponsableTable: React.FC<AreaResponsableTableProps> = ({
 
           {/* Card 2: PERIODO */}
           <PeriodDropdown
-            records={records}
+            records={recordsForPeriodo}
             selectedPeriodos={selectedPeriodos}
             onChange={setSelectedPeriodos}
             title="PERIODO"

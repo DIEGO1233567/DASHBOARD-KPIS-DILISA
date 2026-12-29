@@ -221,7 +221,11 @@ export const KpiMatrix: React.FC<KpiMatrixProps> = ({
                         className={`py-2.5 px-3 text-right border-r border-gray-200/70 font-mono text-base sm:text-lg md:text-xl font-black tracking-tight transition-all ${
                           hasValue ? 'cursor-pointer' : ''
                         } ${cellColorClass}`}
-                        title={hasValue ? `${rowName} - ${colName}: ${formatKpiNumber(val, useCommaDecimals, 1)} (${cell.count} registros)` : ''}
+                        title={
+                          hasValue
+                            ? `${rowName} - ${colName}: ${formatKpiNumber(val, useCommaDecimals, 1)} (${cell.count} registros)`
+                            : ''
+                        }
                       >
                         {hasValue ? formatKpiNumber(val, useCommaDecimals, 1) : ''}
                       </td>

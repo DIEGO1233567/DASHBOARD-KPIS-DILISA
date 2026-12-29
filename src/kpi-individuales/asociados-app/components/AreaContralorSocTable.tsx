@@ -338,32 +338,29 @@ export const AreaContralorSocTable: React.FC<AreaContralorSocTableProps> = ({
     const uniqueAreasCount = new Set(filteredData.map(d => d.areaResponsable)).size;
     const contraloresCount = filteredData.length;
 
-    const isUploadedExcel = Boolean(records?.some(r => !!r.rawExcelRow));
-    let globalKpiProm = 2.3;
-    if (isUploadedExcel) {
-      let kpiSum = 0;
-      let kpiCnt = 0;
-      let q3Sum = 0;
-      let q3Cnt = 0;
-      filteredData.forEach(d => {
-        if ((d.kpiTotalCount ?? 0) > 0 && d.kpiTotalSum !== undefined) {
-          kpiSum += d.kpiTotalSum;
-          kpiCnt += d.kpiTotalCount!;
-        } else if (d.kpiGlobal > 0) {
-          const w = d.totalRegistros || 1;
-          kpiSum += d.kpiGlobal * w;
-          kpiCnt += w;
-        }
-        if ((d.kpiQ3Count ?? 0) > 0 && d.kpiQ3Sum !== undefined) {
-          q3Sum += d.kpiQ3Sum;
-          q3Cnt += d.kpiQ3Count!;
-        }
-      });
-      if (selectedPeriodos.length === 0 && q3Cnt > 0) {
-        globalKpiProm = roundKpiToOneDecimal(q3Sum / q3Cnt);
-      } else if (kpiCnt > 0) {
-        globalKpiProm = roundKpiToOneDecimal(kpiSum / kpiCnt);
+    let globalKpiProm = 0;
+    let kpiSum = 0;
+    let kpiCnt = 0;
+    let q3Sum = 0;
+    let q3Cnt = 0;
+    filteredData.forEach(d => {
+      if ((d.kpiTotalCount ?? 0) > 0 && d.kpiTotalSum !== undefined) {
+        kpiSum += d.kpiTotalSum;
+        kpiCnt += d.kpiTotalCount!;
+      } else if (typeof d.kpiGlobal === 'number' && !isNaN(d.kpiGlobal) && d.kpiGlobal >= 0 && (d.kpiTotalCount === undefined || d.kpiTotalCount > 0)) {
+        const w = d.totalRegistros || 1;
+        kpiSum += d.kpiGlobal * w;
+        kpiCnt += w;
       }
+      if ((d.kpiQ3Count ?? 0) > 0 && d.kpiQ3Sum !== undefined) {
+        q3Sum += d.kpiQ3Sum;
+        q3Cnt += d.kpiQ3Count!;
+      }
+    });
+    if (selectedPeriodos.length === 0 && q3Cnt > 0) {
+      globalKpiProm = roundKpiToOneDecimal(q3Sum / q3Cnt);
+    } else if (kpiCnt > 0) {
+      globalKpiProm = roundKpiToOneDecimal(kpiSum / kpiCnt);
     }
 
     return {
@@ -1003,7 +1000,7 @@ export const AreaContralorSocTable: React.FC<AreaContralorSocTableProps> = ({
 
                 // Promedio KPI: semáforo de fondo completo (menta pastel para >= 3.0, marfil ámbar para >= 2.0, rosa alerta para < 2.0)
                 const kpiVal = row.kpiGlobal;
-                const kpiFormatted = typeof kpiVal === 'number' && !isNaN(kpiVal) && kpiVal > 0 ? kpiVal.toFixed(1) : '—';
+                const kpiFormatted = typeof kpiVal === 'number' && !isNaN(kpiVal) ? kpiVal.toFixed(1) : '—';
                 const kpiBgClass = kpiVal >= 3.0
                   ? 'bg-[#EAF7EE] text-[#0B7D4B]'
                   : kpiVal >= 2.0

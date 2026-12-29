@@ -133,7 +133,7 @@ export const DetalleCuentasMayorTable: React.FC<DetalleCuentasMayorTableProps> =
 
   // Year & Period filters dynamically extracted from columns AÑO and PERIODO
   const [selectedYear, setSelectedYear] = useState<string>('all');
-  const [selectedPeriodo, setSelectedPeriodo] = useState<string>('all');
+  const [selectedPeriodos, setSelectedPeriodos] = useState<string[]>([]);
 
   // Discover available antigüedades from rawRecords
   const availableAntiguedades = useMemo(() => {
@@ -220,8 +220,8 @@ export const DetalleCuentasMayorTable: React.FC<DetalleCuentasMayorTableProps> =
     }
   }, [availableYears, selectedYear]);
 
-  // Dinámicamente obtener los periodos disponibles de la columna PERIODO / TRIMESTRE
-  const availablePeriodos = useMemo(() => {
+  // Listas totales del dataset (para no limpiar selecciones activas indebidamente)
+  const allDatasetPeriodos = useMemo(() => {
     if (rawRecords && rawRecords.length > 0) {
       const distinct = Array.from(new Set(rawRecords.map(r => r.periodo).filter(Boolean))) as string[];
       if (distinct.length > 0) {
@@ -230,6 +230,95 @@ export const DetalleCuentasMayorTable: React.FC<DetalleCuentasMayorTableProps> =
     }
     return ['Q1', 'Q2', 'Q3', 'Q4'];
   }, [rawRecords]);
+
+  useEffect(() => {
+    setSelectedPeriodos((prev) => {
+      if (prev.length === 0) return prev;
+      const valid = prev.filter((p) => allDatasetPeriodos.includes(p));
+      return valid.length === prev.length ? prev : valid;
+    });
+  }, [allDatasetPeriodos]);
+
+  // Filtro cruzado unificado sobre registros base
+  const matchesRecordFacet = (
+    r: RawCuentasMayorRecord,
+    exclude?: 'year' | 'periodo' | 'antiguedad' | 'sociedad' | 'contralor' | 'area' | 'cuenta'
+  ): boolean => {
+    const socClean = cleanSociedadValue(r.sociedad);
+
+    if (exclude !== 'year' && selectedYear !== 'all') {
+      const rYear = cleanYearValue(r.ano);
+      if (rYear !== selectedYear.trim()) return false;
+    }
+
+    if (exclude !== 'periodo' && selectedPeriodos.length > 0 && !selectedPeriodos.includes('all')) {
+      const activePeriods = selectedPeriodos.filter((p) => p !== 'all');
+      if (r.periodo) {
+        const rPeriod = String(r.periodo).trim().toLowerCase();
+        const matchesAny = activePeriods.some((sp) => {
+          const selPeriod = sp.trim().toLowerCase();
+          return rPeriod === selPeriod || rPeriod.includes(selPeriod) || selPeriod.includes(rPeriod);
+        });
+        if (!matchesAny) return false;
+      } else {
+        const matchesQ2 = activePeriods.some((sp) => {
+          const selUpper = sp.toUpperCase();
+          return selUpper === 'Q2' || selUpper === '2Q';
+        });
+        if (!matchesQ2) return false;
+      }
+    }
+
+    if (exclude !== 'antiguedad' && selectedAntiguedades.length > 0) {
+      const isMatch = selectedAntiguedades.some(sa =>
+        sa === r.antiguedad ||
+        normalizeAntiguedadBucket(sa) === normalizeAntiguedadBucket(r.antiguedad)
+      );
+      if (!isMatch) return false;
+    }
+
+    if (exclude !== 'sociedad' && selectedSociedades.length > 0 && !selectedSociedades.includes(socClean)) {
+      return false;
+    }
+
+    if (exclude !== 'contralor' && selectedContralores.length > 0) {
+      if (!r.contralor || !selectedContralores.includes(r.contralor)) return false;
+    }
+
+    if (exclude !== 'area' && selectedAreas.length > 0 && !selectedAreas.includes(r.areaResponsable)) {
+      return false;
+    }
+
+    if (exclude !== 'cuenta' && selectedCuentas.length > 0 && !selectedCuentas.includes(r.cuentaMayor)) {
+      return false;
+    }
+
+    if (searchTerm.trim()) {
+      const query = searchTerm.toLowerCase();
+      const matchSoc = socClean.toLowerCase().includes(query);
+      const matchArea = r.areaResponsable.toLowerCase().includes(query);
+      const matchCta = r.cuentaMayor.toLowerCase().includes(query);
+      if (!matchSoc && !matchArea && !matchCta) return false;
+    }
+
+    return true;
+  };
+
+  // Periodos dinámicos acorde a los demás filtros
+  const availablePeriodos = useMemo(() => {
+    if (rawRecords && rawRecords.length > 0) {
+      const set = new Set<string>();
+      selectedPeriodos.filter(p => p !== 'all').forEach(p => set.add(p));
+      rawRecords.forEach(r => {
+        if (!matchesRecordFacet(r, 'periodo')) return;
+        if (r.periodo) set.add(r.periodo);
+      });
+      if (set.size > 0) {
+        return Array.from(set).sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+      }
+    }
+    return allDatasetPeriodos;
+  }, [rawRecords, allDatasetPeriodos, selectedYear, selectedPeriodos, selectedAntiguedades, selectedSociedades, selectedContralores, selectedAreas, selectedCuentas, searchTerm]);
 
   const periodoOptions = useMemo(() => {
     return availablePeriodos.map(p => {
@@ -248,44 +337,83 @@ export const DetalleCuentasMayorTable: React.FC<DetalleCuentasMayorTableProps> =
     });
   }, [availablePeriodos]);
 
-  useEffect(() => {
-    if (selectedPeriodo !== 'all' && !availablePeriodos.includes(selectedPeriodo)) {
-      setSelectedPeriodo('all');
-    }
-  }, [availablePeriodos, selectedPeriodo]);
-
-  // Unique values available across dataset
+  // Sociedades dinámicas acorde a los demás filtros
   const allUniqueSociedades = useMemo(() => {
-    const source = rawRecords && rawRecords.length > 0 ? rawRecords.map(r => r.sociedad) : data.map(d => d.sociedad);
-    const cleaned = Array.from(new Set(source.map(s => cleanSociedadValue(s)))) as string[];
-    return cleaned.sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
-  }, [rawRecords, data]);
+    const set = new Set<string>(selectedSociedades);
+    if (rawRecords && rawRecords.length > 0) {
+      rawRecords.forEach(r => {
+        if (!matchesRecordFacet(r, 'sociedad')) return;
+        const soc = cleanSociedadValue(r.sociedad);
+        if (soc) set.add(soc);
+      });
+    } else {
+      data.forEach(d => {
+        if (selectedAreas.length > 0 && !selectedAreas.includes(d.areaResponsable)) return;
+        if (selectedContralores.length > 0 && (!d.contralor || !selectedContralores.includes(d.contralor))) return;
+        const soc = cleanSociedadValue(d.sociedad);
+        if (soc) set.add(soc);
+      });
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+  }, [rawRecords, data, selectedYear, selectedPeriodos, selectedAntiguedades, selectedSociedades, selectedContralores, selectedAreas, selectedCuentas, searchTerm]);
 
+  // Contralores dinámicos acorde a los demás filtros
   const allUniqueContralores = useMemo(() => {
+    const set = new Set<string>(selectedContralores);
     if (rawRecords && rawRecords.length > 0) {
-      const list = Array.from(new Set(rawRecords.map(r => r.contralor).filter(Boolean))) as string[];
-      if (list.length > 0) return list.sort((a, b) => a.localeCompare(b, 'es'));
+      rawRecords.forEach(r => {
+        if (!matchesRecordFacet(r, 'contralor')) return;
+        if (r.contralor) set.add(r.contralor);
+      });
+    } else {
+      data.forEach(d => {
+        const soc = cleanSociedadValue(d.sociedad);
+        if (selectedSociedades.length > 0 && !selectedSociedades.includes(soc)) return;
+        if (selectedAreas.length > 0 && !selectedAreas.includes(d.areaResponsable)) return;
+        if (d.contralor) set.add(d.contralor);
+      });
     }
-    const fromData = Array.from(new Set(data.map(d => d.contralor).filter(Boolean))) as string[];
-    if (fromData.length > 0) return fromData.sort((a, b) => a.localeCompare(b, 'es'));
-    return ['Jazmín Romero', 'Jorge Ramírez', 'Gerardo García'];
-  }, [rawRecords, data]);
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [rawRecords, data, selectedYear, selectedPeriodos, selectedAntiguedades, selectedSociedades, selectedContralores, selectedAreas, selectedCuentas, searchTerm]);
 
+  // Áreas dinámicas acorde a los demás filtros
   const allUniqueAreas = useMemo(() => {
+    const set = new Set<string>(selectedAreas);
     if (rawRecords && rawRecords.length > 0) {
-      return (Array.from(new Set(rawRecords.map(r => r.areaResponsable))) as string[]).sort();
+      rawRecords.forEach(r => {
+        if (!matchesRecordFacet(r, 'area')) return;
+        if (r.areaResponsable) set.add(r.areaResponsable);
+      });
+    } else {
+      data.forEach(d => {
+        const soc = cleanSociedadValue(d.sociedad);
+        if (selectedSociedades.length > 0 && !selectedSociedades.includes(soc)) return;
+        if (selectedContralores.length > 0 && (!d.contralor || !selectedContralores.includes(d.contralor))) return;
+        if (d.areaResponsable) set.add(d.areaResponsable);
+      });
     }
-    return (Array.from(new Set(data.map(d => d.areaResponsable))) as string[]).sort();
-  }, [rawRecords, data]);
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [rawRecords, data, selectedYear, selectedPeriodos, selectedAntiguedades, selectedSociedades, selectedContralores, selectedAreas, selectedCuentas, searchTerm]);
 
+  // Cuentas dinámicas acorde a los demás filtros
   const allUniqueCuentas = useMemo(() => {
+    const set = new Set<string>(selectedCuentas);
     if (rawRecords && rawRecords.length > 0) {
-      const list = Array.from(new Set(rawRecords.map(r => r.cuentaMayor))) as string[];
-      return list.sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+      rawRecords.forEach(r => {
+        if (!matchesRecordFacet(r, 'cuenta')) return;
+        if (r.cuentaMayor) set.add(r.cuentaMayor);
+      });
+    } else {
+      data.forEach(d => {
+        const soc = cleanSociedadValue(d.sociedad);
+        if (selectedSociedades.length > 0 && !selectedSociedades.includes(soc)) return;
+        if (selectedContralores.length > 0 && (!d.contralor || !selectedContralores.includes(d.contralor))) return;
+        if (selectedAreas.length > 0 && !selectedAreas.includes(d.areaResponsable)) return;
+        if (d.cuentaMayor) set.add(d.cuentaMayor);
+      });
     }
-    const list = Array.from(new Set(data.map(d => d.cuentaMayor))) as string[];
-    return list.sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
-  }, [rawRecords, data]);
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+  }, [rawRecords, data, selectedYear, selectedPeriodos, selectedAntiguedades, selectedSociedades, selectedContralores, selectedAreas, selectedCuentas, searchTerm]);
 
   // Set of accounts that have > 180 days records
   const accountsWithMayor180 = useMemo(() => {
@@ -323,73 +451,7 @@ export const DetalleCuentasMayorTable: React.FC<DetalleCuentasMayorTableProps> =
 
     if (hasRaw) {
       // 1. Filter raw records
-      const filteredRecords = rawRecords.filter(r => {
-        const socClean = cleanSociedadValue(r.sociedad);
-
-        // Year filter (tomado de la columna AÑO)
-        if (selectedYear !== 'all') {
-          const rYear = cleanYearValue(r.ano);
-          if (rYear !== selectedYear.trim()) {
-            return false;
-          }
-        }
-
-        // Period filter (tomado de la columna PERIODO / TRIMESTRE o coincidencia con base de datos)
-        if (selectedPeriodo !== 'all') {
-          if (r.periodo) {
-            const rPeriod = String(r.periodo).trim().toLowerCase();
-            const selPeriod = selectedPeriodo.trim().toLowerCase();
-            if (rPeriod !== selPeriod && !rPeriod.includes(selPeriod) && !selPeriod.includes(rPeriod)) {
-              return false;
-            }
-          } else {
-            const selUpper = selectedPeriodo.toUpperCase();
-            if (selUpper !== 'Q2' && selUpper !== '2Q') {
-              return false;
-            }
-          }
-        }
-
-        // Antigüedad multi-selection
-        if (selectedAntiguedades.length > 0) {
-          const isMatch = selectedAntiguedades.some(sa => 
-            sa === r.antiguedad || 
-            normalizeAntiguedadBucket(sa) === normalizeAntiguedadBucket(r.antiguedad)
-          );
-          if (!isMatch) return false;
-        }
-
-        // Sociedad filter
-        if (selectedSociedades.length > 0 && !selectedSociedades.includes(socClean)) {
-          return false;
-        }
-
-        // Contralor filter
-        if (selectedContralores.length > 0 && r.contralor && !selectedContralores.includes(r.contralor)) {
-          return false;
-        }
-
-        // Área filter
-        if (selectedAreas.length > 0 && !selectedAreas.includes(r.areaResponsable)) {
-          return false;
-        }
-
-        // Cuenta filter
-        if (selectedCuentas.length > 0 && !selectedCuentas.includes(r.cuentaMayor)) {
-          return false;
-        }
-
-        // Global search term
-        if (searchTerm.trim()) {
-          const query = searchTerm.toLowerCase();
-          const matchSoc = socClean.toLowerCase().includes(query);
-          const matchArea = r.areaResponsable.toLowerCase().includes(query);
-          const matchCta = r.cuentaMayor.toLowerCase().includes(query);
-          if (!matchSoc && !matchArea && !matchCta) return false;
-        }
-
-        return true;
-      });
+      const filteredRecords = rawRecords.filter(r => matchesRecordFacet(r));
 
       // 2. Aggregate filtered raw records by Sociedad + Área + Cuenta
       const aggMap = new Map<string, DetalleCuentaMayorRow>();
@@ -463,12 +525,13 @@ export const DetalleCuentasMayorTable: React.FC<DetalleCuentasMayorTableProps> =
       }
 
       // Filtro de Periodo
-      if (selectedPeriodo !== 'all') {
+      if (selectedPeriodos.length > 0 && !selectedPeriodos.includes('all')) {
         const rPeriod = r.periodo ? String(r.periodo).trim().toLowerCase() : 'q2';
-        const selPeriod = selectedPeriodo.trim().toLowerCase();
-        if (rPeriod !== selPeriod && !rPeriod.includes(selPeriod) && !selPeriod.includes(rPeriod)) {
-          return false;
-        }
+        const matchesAny = selectedPeriodos
+          .filter((p) => p !== 'all')
+          .map((p) => p.trim().toLowerCase())
+          .some((selPeriod) => rPeriod === selPeriod || rPeriod.includes(selPeriod) || selPeriod.includes(rPeriod));
+        if (!matchesAny) return false;
       }
 
       if (selectedSociedades.length > 0 && !selectedSociedades.includes(socClean)) return false;
@@ -504,7 +567,7 @@ export const DetalleCuentasMayorTable: React.FC<DetalleCuentasMayorTableProps> =
     }
 
     return direct;
-  }, [rawRecords, data, selectedYear, selectedAntiguedades, selectedSociedades, selectedAreas, selectedCuentas, searchTerm, isColumnsSwapped, quickAccountFilter, sortField, sortDirection, accountsWithMayor180]);
+  }, [rawRecords, data, selectedYear, selectedPeriodos, selectedAntiguedades, selectedSociedades, selectedContralores, selectedAreas, selectedCuentas, searchTerm, isColumnsSwapped, quickAccountFilter, sortField, sortDirection, accountsWithMayor180]);
 
   // Max absolute value for relative visual bar calculation
   const maxAbsImporte = useMemo(() => {
@@ -737,7 +800,7 @@ export const DetalleCuentasMayorTable: React.FC<DetalleCuentasMayorTableProps> =
   // Reset all filters
   const resetAllFilters = () => {
     setSelectedYear('all');
-    setSelectedPeriodo('all');
+    setSelectedPeriodos([]);
     setSelectedAntiguedades(availableAntiguedades.filter(a => !isMenor90(a)));
     setSelectedSociedades([]);
     setSelectedContralores([]);
@@ -754,7 +817,7 @@ export const DetalleCuentasMayorTable: React.FC<DetalleCuentasMayorTableProps> =
 
   const hasActiveFilters = 
     selectedYear !== 'all' ||
-    selectedPeriodo !== 'all' ||
+    (selectedPeriodos.length > 0 && !selectedPeriodos.includes('all')) ||
     selectedSociedades.length > 0 ||
     selectedContralores.length > 0 ||
     selectedAreas.length > 0 ||
@@ -795,7 +858,7 @@ export const DetalleCuentasMayorTable: React.FC<DetalleCuentasMayorTableProps> =
       total: activeTotal,
       inThousands,
       selectedYear,
-      selectedPeriodo,
+      selectedPeriodo: selectedPeriodos.length === 0 || selectedPeriodos.includes('all') ? 'all' : selectedPeriodos.join(', '),
     });
   };
 
@@ -1086,8 +1149,9 @@ export const DetalleCuentasMayorTable: React.FC<DetalleCuentasMayorTableProps> =
             allLabel="Todos los periodos (acum)"
             allBadge={`${availablePeriodos.length}`}
             options={periodoOptions}
-            selected={selectedPeriodo}
-            onChange={setSelectedPeriodo}
+            selected={selectedPeriodos}
+            onChange={(vals: string[]) => setSelectedPeriodos(vals)}
+            isMultiSelect={true}
           />
 
           {/* Card 2: SOCIEDAD */}

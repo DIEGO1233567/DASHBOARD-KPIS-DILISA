@@ -841,9 +841,9 @@ app.get('/api/sheets/tab-values', async (req, res) => {
 
 app.get('/api/drive/download', async (req, res) => {
   try {
-    const fileId = (req.query.fileId as string) || '1Xv3Bf8-lfCXVWoqy2iPP2R5AOEs84BHbO_m2Sb-PrpM';
+    const fileId = (req.query.fileId as string) || '1qIUZrnRo5vvtq7GffKro4d98bthxh0xpS8nmazifUZY';
     const rawGid = typeof req.query.gid === 'string' ? req.query.gid.trim() : '';
-    const gid = rawGid || (fileId === '1Xv3Bf8-lfCXVWoqy2iPP2R5AOEs84BHbO_m2Sb-PrpM' ? '1486132296' : '');
+    const gid = rawGid;
     const allSheets = req.query.allSheets === '1' || req.query.allSheets === 'true';
     const token = req.headers.authorization;
 

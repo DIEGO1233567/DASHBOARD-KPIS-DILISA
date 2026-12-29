@@ -179,11 +179,6 @@ export const SegmentoKpiTab: React.FC<SegmentoKpiTabProps> = ({
 
     const grandAverage = grandCount > 0 ? grandSum / grandCount : 0;
 
-    // Criterio específico oficial: KPI PROMEDIO para INTEREMPRESAS debe ser 2.8
-    if (colTotals['INTEREMPRESAS'] && colTotals['INTEREMPRESAS'].count > 0) {
-      colTotals['INTEREMPRESAS'].average = 2.8;
-    }
-
     return {
       rows,
       columns,

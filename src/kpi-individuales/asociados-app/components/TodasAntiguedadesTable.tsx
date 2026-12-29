@@ -426,11 +426,12 @@ export const TodasAntiguedadesTable: React.FC<TodasAntiguedadesTableProps> = ({
       g.saldoMenor180 += buckets.sMenor180;
       g.saldoMayor180 += buckets.sMayor180;
 
+      const hasProm = r.hasPromedioFinal !== false && typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal);
       const kpiVal =
         typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal)
           ? r.promedioFinal
           : Number(r.promedioFinal) || 0;
-      if (kpiVal > 0) {
+      if (hasProm && kpiVal >= 0) {
         g.kpiSum += kpiVal;
         g.kpiCount++;
       }
@@ -602,7 +603,7 @@ export const TodasAntiguedadesTable: React.FC<TodasAntiguedadesTableProps> = ({
       saldoMenor180 += s.saldoMenor180;
       saldoMayor180 += s.saldoMayor180;
 
-      if (s.kpiProm > 0) {
+      if (typeof s.kpiProm === 'number' && !isNaN(s.kpiProm)) {
         const weight = s.totalPartidas || 1;
         kpiWeightedSum += s.kpiProm * weight;
         kpiWeightTotal += weight;
@@ -1728,7 +1729,7 @@ export const TodasAntiguedadesTable: React.FC<TodasAntiguedadesTableProps> = ({
                               row.kpiProm
                             )}`}
                           >
-                            {row.kpiProm > 0 ? row.kpiProm.toFixed(1) : '-'}
+                            {typeof row.kpiProm === 'number' && !isNaN(row.kpiProm) ? row.kpiProm.toFixed(1) : '-'}
                           </span>
                         </td>
                       )}

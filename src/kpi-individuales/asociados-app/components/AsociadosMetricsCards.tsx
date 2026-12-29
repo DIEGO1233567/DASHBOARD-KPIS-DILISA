@@ -39,29 +39,30 @@ export const AsociadosMetricsCards: React.FC<AsociadosMetricsCardsProps> = ({
   // KPI average calculation (dinámico sobre registros cargados, priorizando el trimestre más reciente disponible)
   const promedioKpi = React.useMemo(() => {
     if (records.length === 0) return 0;
-    const hasQ4 = records.some(r => getQuarterFromRecord(r) === 'Q4' || (typeof r.q4 === 'number' && r.q4 > 0));
-    const hasQ3 = records.some(r => getQuarterFromRecord(r) === 'Q3' || (typeof r.q3 === 'number' && r.q3 > 0));
+    const hasQ4 = records.some(r => getQuarterFromRecord(r) === 'Q4' || (typeof r.q4 === 'number' && !isNaN(r.q4) && r.q4 >= 0));
+    const hasQ3 = records.some(r => getQuarterFromRecord(r) === 'Q3' || (typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 >= 0));
     const activeQuarter: 'Q4' | 'Q3' | null = hasQ4 ? 'Q4' : hasQ3 ? 'Q3' : null;
     let sum = 0;
     let count = 0;
     records.forEach(r => {
+      const hasProm = r.hasPromedioFinal !== false && typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal) && r.promedioFinal >= 0;
       if (activeQuarter === 'Q4') {
-        const q4Val = typeof r.q4 === 'number' && !isNaN(r.q4) && r.q4 > 0
+        const q4Val = typeof r.q4 === 'number' && !isNaN(r.q4) && r.q4 >= 0
           ? r.q4
-          : (getQuarterFromRecord(r) === 'Q4' && typeof r.promedioFinal === 'number' && r.promedioFinal > 0 ? r.promedioFinal : 0);
-        if (q4Val > 0) {
+          : (getQuarterFromRecord(r) === 'Q4' && hasProm ? r.promedioFinal : null);
+        if (q4Val !== null) {
           sum += q4Val;
           count += 1;
         }
       } else if (activeQuarter === 'Q3') {
-        const q3Val = typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 > 0
+        const q3Val = typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 >= 0
           ? r.q3
-          : (getQuarterFromRecord(r) === 'Q3' && typeof r.promedioFinal === 'number' && r.promedioFinal > 0 ? r.promedioFinal : 0);
-        if (q3Val > 0) {
+          : (getQuarterFromRecord(r) === 'Q3' && hasProm ? r.promedioFinal : null);
+        if (q3Val !== null) {
           sum += q3Val;
           count += 1;
         }
-      } else if (typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal) && r.promedioFinal > 0) {
+      } else if (hasProm) {
         sum += r.promedioFinal;
         count += 1;
       }
@@ -110,19 +111,19 @@ export const AsociadosMetricsCards: React.FC<AsociadosMetricsCardsProps> = ({
 
       const isQ1 =
         detectedQuarter === 'Q1' ||
-        (typeof r.q1 === 'number' && !isNaN(r.q1) && r.q1 > 0) ||
+        (typeof r.q1 === 'number' && !isNaN(r.q1) && r.q1 >= 0) ||
         /P0?[123]\b|Q1|T1|1ER|ENE|FEB|MAR/i.test(pStr);
       const isQ2 =
         detectedQuarter === 'Q2' ||
-        (typeof r.q2 === 'number' && !isNaN(r.q2) && r.q2 > 0) ||
+        (typeof r.q2 === 'number' && !isNaN(r.q2) && r.q2 >= 0) ||
         /P0?[456]\b|Q2|T2|2DO|ABR|MAY|JUN/i.test(pStr);
       const isQ3 =
         detectedQuarter === 'Q3' ||
-        (typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 > 0) ||
+        (typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 >= 0) ||
         /P0?[789]\b|Q3|T3|3ER|JUL|AGO|SEP|SET/i.test(pStr);
       const isQ4 =
         detectedQuarter === 'Q4' ||
-        (typeof r.q4 === 'number' && !isNaN(r.q4) && r.q4 > 0) ||
+        (typeof r.q4 === 'number' && !isNaN(r.q4) && r.q4 >= 0) ||
         /P1[012]\b|Q4|T4|4TO|OCT|NOV|DIC/i.test(pStr);
 
       if (isQ1) quarterSets.Q1.add(id);

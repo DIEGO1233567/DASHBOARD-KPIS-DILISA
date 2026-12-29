@@ -47,7 +47,7 @@ export const AsociadosKpiChart: React.FC<AsociadosKpiChartProps> = ({
       const mapped = 1 + (Math.min(100, Math.max(0, val)) / 100) * 2;
       return roundKpiToOneDecimal(mapped);
     }
-    return roundKpiToOneDecimal(Math.min(3, Math.max(1, val)));
+    return roundKpiToOneDecimal(Math.min(3, Math.max(0, val)));
   };
 
   // Prepare data sorted by KPI from lowest to highest (as requested by user)
@@ -94,38 +94,39 @@ export const AsociadosKpiChart: React.FC<AsociadosKpiChartProps> = ({
           : (r.nombreAsociado ? String(r.nombreAsociado).trim() : String(r.id));
         if (id) entry.asociadosSet.add(id);
 
-        if (r.promedioFinal && !isNaN(r.promedioFinal) && r.promedioFinal > 0) {
+        const hasProm = r.hasPromedioFinal !== false && typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal) && r.promedioFinal >= 0;
+        if (hasProm) {
           entry.kpiSum += r.promedioFinal;
           entry.kpiCount += 1;
         }
 
-        const qVal = typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal) ? r.promedioFinal : 0;
+        const qVal = hasProm ? r.promedioFinal : null;
         const pStr = String(r.periodo || '').toUpperCase();
-        if (typeof r.q1 === 'number' && !isNaN(r.q1) && r.q1 > 0) {
+        if (typeof r.q1 === 'number' && !isNaN(r.q1) && r.q1 >= 0) {
           entry.q1Sum += r.q1; entry.q1Count += 1;
-        } else if ((r.quarter === 'Q1' || /P0?[123]\b|Q1|ENE|FEB|MAR/i.test(pStr)) && qVal > 0) {
+        } else if ((r.quarter === 'Q1' || /P0?[123]\b|Q1|ENE|FEB|MAR/i.test(pStr)) && qVal !== null) {
           entry.q1Sum += qVal; entry.q1Count += 1;
         }
-        if (typeof r.q2 === 'number' && !isNaN(r.q2) && r.q2 > 0) {
+        if (typeof r.q2 === 'number' && !isNaN(r.q2) && r.q2 >= 0) {
           entry.q2Sum += r.q2; entry.q2Count += 1;
-        } else if ((r.quarter === 'Q2' || /P0?[456]\b|Q2|ABR|MAY|JUN/i.test(pStr)) && qVal > 0) {
+        } else if ((r.quarter === 'Q2' || /P0?[456]\b|Q2|ABR|MAY|JUN/i.test(pStr)) && qVal !== null) {
           entry.q2Sum += qVal; entry.q2Count += 1;
         }
-        if (typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 > 0) {
+        if (typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 >= 0) {
           entry.q3Sum += r.q3; entry.q3Count += 1;
-        } else if ((r.quarter === 'Q3' || /P0?[789]\b|Q3|JUL|AGO|SEP/i.test(pStr)) && qVal > 0) {
+        } else if ((r.quarter === 'Q3' || /P0?[789]\b|Q3|JUL|AGO|SEP/i.test(pStr)) && qVal !== null) {
           entry.q3Sum += qVal; entry.q3Count += 1;
         }
-        if (typeof r.q4 === 'number' && !isNaN(r.q4) && r.q4 > 0) {
+        if (typeof r.q4 === 'number' && !isNaN(r.q4) && r.q4 >= 0) {
           entry.q4Sum += r.q4; entry.q4Count += 1;
-        } else if ((r.quarter === 'Q4' || /P1[012]\b|Q4|OCT|NOV|DIC/i.test(pStr)) && qVal > 0) {
+        } else if ((r.quarter === 'Q4' || /P1[012]\b|Q4|OCT|NOV|DIC/i.test(pStr)) && qVal !== null) {
           entry.q4Sum += qVal; entry.q4Count += 1;
         }
       });
 
       const list = Array.from(contralorMap.values()).map(c => {
-        const avgKpi = c.kpiCount > 0 ? c.kpiSum / c.kpiCount : 2.5;
-        const kpiVal = ensureKpiScale(avgKpi) ?? 2.5;
+        const avgKpi = c.kpiCount > 0 ? c.kpiSum / c.kpiCount : 0;
+        const kpiVal = ensureKpiScale(avgKpi) ?? 0;
         return {
           id: c.fullName,
           fullName: c.fullName,
@@ -165,7 +166,7 @@ export const AsociadosKpiChart: React.FC<AsociadosKpiChartProps> = ({
         .replace('Compras y Abastecimiento', 'Compras')
         .replace('Servicios Jurídicos y Cumplimiento', 'Jurídico');
 
-      const kpiVal = ensureKpiScale(item.kpiProm) ?? 1.0;
+      const kpiVal = ensureKpiScale(item.kpiProm) ?? 0;
 
       return {
         id: item.id,
@@ -183,28 +184,28 @@ export const AsociadosKpiChart: React.FC<AsociadosKpiChartProps> = ({
     });
   }, [summaries, records, groupBy]);
 
-  // Global KPI Average for reference line (1 decimal, dinámico sobre Q3 cargado o 2.3 por defecto)
+  // Global KPI Average for reference line (1 decimal, dinámico sobre los registros cargados)
   const globalAvgKpi = useMemo(() => {
-    const isUploadedExcel = records.some(r => !!r.rawExcelRow);
-    if (!isUploadedExcel) return 2.3;
-    const hasQ3 = records.some(r => r.quarter === 'Q3' || (typeof r.q3 === 'number' && r.q3 > 0));
+    if (records.length === 0) return 0;
+    const hasQ3 = records.some(r => r.quarter === 'Q3' || (typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 >= 0));
     let sum = 0;
     let count = 0;
     records.forEach(r => {
+      const hasProm = r.hasPromedioFinal !== false && typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal) && r.promedioFinal >= 0;
       if (hasQ3) {
-        const q3Val = typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 > 0
+        const q3Val = typeof r.q3 === 'number' && !isNaN(r.q3) && r.q3 >= 0
           ? r.q3
-          : (r.quarter === 'Q3' && typeof r.promedioFinal === 'number' && r.promedioFinal > 0 ? r.promedioFinal : 0);
-        if (q3Val > 0) {
+          : (r.quarter === 'Q3' && hasProm ? r.promedioFinal : null);
+        if (q3Val !== null) {
           sum += q3Val;
           count += 1;
         }
-      } else if (typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal) && r.promedioFinal > 0) {
+      } else if (hasProm) {
         sum += r.promedioFinal;
         count += 1;
       }
     });
-    return count > 0 ? roundKpiToOneDecimal(sum / count) : 2.3;
+    return count > 0 ? roundKpiToOneDecimal(sum / count) : 0;
   }, [records]);
 
   // Highest and lowest performing areas

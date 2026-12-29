@@ -53,7 +53,7 @@ export interface RawCuentasMayorRecord {
   antiguedad: string;
   partidas: number;
   sumaTotal: number;
-  calificacion: number;
+  calificacion: number | null;
   ano?: string;
   periodo?: string;
 }

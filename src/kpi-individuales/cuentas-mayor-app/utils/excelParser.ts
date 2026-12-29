@@ -255,7 +255,14 @@ export function parseRawExcelRows(rows: any[]): RawCuentasMayorRecord[] {
     // Parse numericals cleanly using accounting formatting
     const partidas = Math.round(parseCleanNumber(r[partidasKey]));
     const sumaTotal = parseCleanNumber(r[sumaTotalKey]);
-    const calificacion = parseCleanNumber(r[calificacionKey]) || 2.1;
+    const rawCalifVal = r[calificacionKey];
+    const hasCalif =
+      rawCalifVal !== undefined &&
+      rawCalifVal !== null &&
+      String(rawCalifVal).trim() !== '' &&
+      String(rawCalifVal).trim() !== '-' &&
+      String(rawCalifVal).trim() !== '--';
+    const calificacion: number | null = hasCalif ? parseCleanNumber(rawCalifVal) : null;
 
     return {
       sociedad: rawSociedad,
@@ -878,10 +885,13 @@ export function parseRowsWithCustomMapping(
       partidas = 1;
     }
 
-    let calificacion = 2.1;
-    if (califKey && r[califKey] !== undefined) {
-      const parsedCalif = parseCleanNumber(r[califKey]);
-      if (parsedCalif > 0) calificacion = parsedCalif;
+    let calificacion: number | null = null;
+    if (califKey && r[califKey] !== undefined && r[califKey] !== null) {
+      const rawCalifStr = String(r[califKey]).replace(/\u00A0/g, ' ').trim();
+      if (rawCalifStr !== '' && rawCalifStr !== '-' && rawCalifStr !== '--') {
+        const parsedCalif = parseCleanNumber(r[califKey]);
+        if (!isNaN(parsedCalif)) calificacion = parsedCalif;
+      }
     }
 
     parsedRecords.push({
@@ -1076,13 +1086,13 @@ export function aggregateCuentasMayorData(records: RawCuentasMayorRecord[]) {
     const item = areaContralorMap.get(key)!;
     item.sociedades.add(r.sociedad);
     item.cuentas.add(r.cuentaMayor);
-    if (r.calificacion) item.calificaciones.push(r.calificacion);
+    if (typeof r.calificacion === 'number' && !isNaN(r.calificacion)) item.calificaciones.push(r.calificacion);
   });
 
   const tablero1Data: Tablero1ContralorRow[] = Array.from(areaContralorMap.values()).map(item => {
     const avgCalificacion = item.calificaciones.length > 0
       ? Number((item.calificaciones.reduce((s, c) => s + c, 0) / item.calificaciones.length).toFixed(1))
-      : 2.1;
+      : 0;
     return {
       areaResponsable: item.area,
       contralor: item.contralor,
@@ -1096,7 +1106,7 @@ export function aggregateCuentasMayorData(records: RawCuentasMayorRecord[]) {
   const uniqueCtaTab1 = new Set(records.map(r => r.cuentaMayor)).size;
   const avgKpiTab1 = tablero1Data.length > 0
     ? Number((tablero1Data.reduce((s, r) => s + r.kpi2Q, 0) / tablero1Data.length).toFixed(1))
-    : 2.1;
+    : 0;
 
   const tablero1Total = {
     label: 'Grand Total',
@@ -1136,7 +1146,7 @@ export function aggregateCuentasMayorData(records: RawCuentasMayorRecord[]) {
     const item = socMayorMap.get(soc)!;
     item.cuentas.add(r.cuentaMayor);
     if (r.contralor && r.contralor.trim()) item.contralores.add(r.contralor.trim());
-    if (r.calificacion) item.calificaciones.push(r.calificacion);
+    if (typeof r.calificacion === 'number' && !isNaN(r.calificacion)) item.calificaciones.push(r.calificacion);
 
     item.totalPartidas += r.partidas;
     item.totalImporte += r.sumaTotal;
@@ -1155,7 +1165,7 @@ export function aggregateCuentasMayorData(records: RawCuentasMayorRecord[]) {
     .map(([soc, vals]) => {
       const avgKpi = vals.calificaciones.length > 0
         ? Number((vals.calificaciones.reduce((s, c) => s + c, 0) / vals.calificaciones.length).toFixed(1))
-        : 2.1;
+        : 0;
       const contralorStr = Array.from(vals.contralores).join(', ') || 'Sin Asignar';
       return {
         sociedad: soc,
@@ -1342,7 +1352,7 @@ export function exportAllTablerosToExcel(
       Sociedad: r.sociedad,
       Contralor: r.contralor || 'Sin Asignar',
       'No. Cuentas': r.noCuentas,
-      KPI: r.kpi ? r.kpi.toFixed(1) : '2.1',
+      KPI: typeof r.kpi === 'number' && !isNaN(r.kpi) ? r.kpi.toFixed(1) : '0.0',
       'Total Partidas': formatPartidasString(r.totalPartidas ?? ((r.menor90Partidas || 0) + (r.mayor90Partidas || 0))),
       [`Total Suma Total${thSuffix}`]: formatAccountingString(r.totalImporte ?? ((r.menor90Importe || 0) + (r.mayor90Importe || 0)), { inThousands }),
       'Menor a 90 días - Partidas': formatPartidasString(r.menor90Partidas),
@@ -1354,7 +1364,7 @@ export function exportAllTablerosToExcel(
       Sociedad: sociedadMayorTotal.sociedad,
       Contralor: sociedadMayorTotal.contralor || 'Consolidado General',
       'No. Cuentas': sociedadMayorTotal.noCuentas,
-      KPI: sociedadMayorTotal.kpi ? sociedadMayorTotal.kpi.toFixed(1) : '2.2',
+      KPI: typeof sociedadMayorTotal.kpi === 'number' && !isNaN(sociedadMayorTotal.kpi) ? sociedadMayorTotal.kpi.toFixed(1) : '0.0',
       'Total Partidas': formatPartidasString(sociedadMayorTotal.totalPartidas ?? (sociedadMayorTotal.menor90Partidas + sociedadMayorTotal.mayor90Partidas)),
       [`Total Suma Total${thSuffix}`]: formatAccountingString(sociedadMayorTotal.totalImporte ?? (sociedadMayorTotal.menor90Importe + sociedadMayorTotal.mayor90Importe), { inThousands }),
       'Menor a 90 días - Partidas': formatPartidasString(sociedadMayorTotal.menor90Partidas),

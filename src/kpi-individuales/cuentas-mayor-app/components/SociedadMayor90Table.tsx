@@ -81,10 +81,10 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
   const [displayMode, setDisplayMode] = useState<DisplayMode>('table');
 
   // 4. Filtros interactivos
-  const [selectedContralor, setSelectedContralor] = useState<string>('all');
-  const [selectedSociedad, setSelectedSociedad] = useState<string>('all');
+  const [selectedContralores, setSelectedContralores] = useState<string[]>([]);
+  const [selectedSociedades, setSelectedSociedades] = useState<string[]>([]);
   const [selectedYear, setSelectedYear] = useState<string>('all');
-  const [selectedPeriodo, setSelectedPeriodo] = useState<string>('all');
+  const [selectedPeriodos, setSelectedPeriodos] = useState<string[]>([]);
   const [quickSearch, setQuickSearch] = useState<string>('');
   const [copiedToast, setCopiedToast] = useState<string | null>(null);
 
@@ -98,27 +98,66 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
   // 7. Fila expandida con desglose detallado
   const [expandedSociedad, setExpandedSociedad] = useState<string | null>(null);
 
-  // Lista única de sociedades limpiadas (solo número), combinando data y rawRecords
-  const availableSociedades = useMemo(() => {
-    const fromData = data.map(d => cleanSociedadValue(d.sociedad));
-    const fromRaw = (rawRecords || []).map(r => cleanSociedadValue(r.sociedad));
-    const list = Array.from(new Set([...fromData, ...fromRaw])).filter(Boolean) as string[];
-    return list.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  }, [data, rawRecords]);
+  // Helper de coincidencia de periodo
+  const matchesPeriodoList = (periodo: string | undefined, selected: string[]): boolean => {
+    const active = selected.filter((p) => p !== 'all').map((p) => p.trim().toLowerCase());
+    if (active.length === 0) return true;
+    if (!periodo) return true;
+    const rPeriod = String(periodo).trim().toLowerCase();
+    return active.some(
+      (selPeriod) => rPeriod === selPeriod || rPeriod.includes(selPeriod) || selPeriod.includes(rPeriod)
+    );
+  };
 
-  // Lista dinámica de años extraída directamente de la columna AÑO
-  const availableYears = useMemo(() => {
+  // Helper de coincidencia de contralor
+  const matchesContralorList = (contralorStr: string | undefined, selected: string[]): boolean => {
+    if (selected.length === 0) return true;
+    if (!contralorStr) return false;
+    const parts = contralorStr.split(',').map((c) => c.trim().toLowerCase()).filter(Boolean);
+    return selected.some((sel) => {
+      const selLow = sel.trim().toLowerCase();
+      return parts.some((p) => p === selLow || p.includes(selLow) || selLow.includes(p));
+    });
+  };
+
+  // Filtro cruzado sobre registros base para opciones dinámicas
+  const matchesRecordFacet = (
+    rec: RawCuentasMayorRecord,
+    exclude?: 'year' | 'periodo' | 'contralor' | 'sociedad'
+  ): boolean => {
+    if (exclude !== 'year' && selectedYear !== 'all') {
+      if (cleanYearValue(rec.ano) !== selectedYear.trim()) return false;
+    }
+    if (exclude !== 'periodo' && selectedPeriodos.length > 0 && !selectedPeriodos.includes('all')) {
+      if (!matchesPeriodoList(rec.periodo, selectedPeriodos)) return false;
+    }
+    if (exclude !== 'contralor' && selectedContralores.length > 0) {
+      if (!matchesContralorList(rec.contralor, selectedContralores)) return false;
+    }
+    if (exclude !== 'sociedad' && selectedSociedades.length > 0) {
+      if (!selectedSociedades.includes(cleanSociedadValue(rec.sociedad))) return false;
+    }
+    if (viewMode === 'mayor90' && normalizeAntiguedadBucket(rec.antiguedad) === 'menor90') {
+      return false;
+    }
+    if (viewMode === 'menor90' && normalizeAntiguedadBucket(rec.antiguedad) !== 'menor90') {
+      return false;
+    }
+    return true;
+  };
+
+  // Listas totales del dataset (para no limpiar selecciones activas indebidamente)
+  const allDatasetYears = useMemo(() => {
     return extractUniqueYearsFromRecords(rawRecords);
   }, [rawRecords]);
 
   useEffect(() => {
-    if (selectedYear !== 'all' && !availableYears.includes(selectedYear)) {
+    if (selectedYear !== 'all' && !allDatasetYears.includes(selectedYear)) {
       setSelectedYear('all');
     }
-  }, [availableYears, selectedYear]);
+  }, [allDatasetYears, selectedYear]);
 
-  // Lista dinámica de periodos extraída directamente de la columna PERIODO / TRIMESTRE
-  const availablePeriodos = useMemo(() => {
+  const allDatasetPeriodos = useMemo(() => {
     if (rawRecords && rawRecords.length > 0) {
       const distinct = Array.from(new Set(rawRecords.map(r => r.periodo).filter(Boolean))) as string[];
       if (distinct.length > 0) {
@@ -127,6 +166,45 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
     }
     return ['Q1', 'Q2', 'Q3', 'Q4'];
   }, [rawRecords]);
+
+  useEffect(() => {
+    setSelectedPeriodos((prev) => {
+      if (prev.length === 0) return prev;
+      const valid = prev.filter((p) => allDatasetPeriodos.includes(p));
+      return valid.length === prev.length ? prev : valid;
+    });
+  }, [allDatasetPeriodos]);
+
+  // Lista dinámica de años acorde a los demás filtros
+  const availableYears = useMemo(() => {
+    if (rawRecords && rawRecords.length > 0) {
+      const set = new Set<string>();
+      if (selectedYear !== 'all') set.add(selectedYear);
+      rawRecords.forEach(r => {
+        if (!matchesRecordFacet(r, 'year')) return;
+        const y = cleanYearValue(r.ano);
+        if (y) set.add(y);
+      });
+      if (set.size > 0) return Array.from(set).sort((a, b) => b.localeCompare(a));
+    }
+    return allDatasetYears;
+  }, [rawRecords, allDatasetYears, selectedYear, selectedPeriodos, selectedContralores, selectedSociedades, viewMode]);
+
+  // Lista dinámica de periodos acorde a los demás filtros
+  const availablePeriodos = useMemo(() => {
+    if (rawRecords && rawRecords.length > 0) {
+      const set = new Set<string>();
+      selectedPeriodos.filter(p => p !== 'all').forEach(p => set.add(p));
+      rawRecords.forEach(r => {
+        if (!matchesRecordFacet(r, 'periodo')) return;
+        if (r.periodo) set.add(r.periodo);
+      });
+      if (set.size > 0) {
+        return Array.from(set).sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+      }
+    }
+    return allDatasetPeriodos;
+  }, [rawRecords, allDatasetPeriodos, selectedYear, selectedPeriodos, selectedContralores, selectedSociedades, viewMode]);
 
   const periodoOptions = useMemo(() => {
     return availablePeriodos.map(p => {
@@ -145,39 +223,66 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
     });
   }, [availablePeriodos]);
 
-  useEffect(() => {
-    if (selectedPeriodo !== 'all' && !availablePeriodos.includes(selectedPeriodo)) {
-      setSelectedPeriodo('all');
-    }
-  }, [availablePeriodos, selectedPeriodo]);
-
-  // Lista única de contralores disponibles con conteo de sociedades
-  const availableContraloresWithCount = useMemo(() => {
-    const counts: Record<string, number> = {};
-    data.forEach(d => {
-      if (d.contralor && d.contralor !== 'Sin Asignar' && d.contralor !== 'Consolidado General') {
-        d.contralor.split(',').forEach(c => {
-          const trimmed = c.trim();
-          if (trimmed) {
-            counts[trimmed] = (counts[trimmed] || 0) + 1;
-          }
-        });
-      }
-    });
+  // Lista dinámica de sociedades limpiadas (solo número), acorde a los demás filtros
+  const availableSociedades = useMemo(() => {
+    const set = new Set<string>(selectedSociedades);
     if (rawRecords && rawRecords.length > 0) {
       rawRecords.forEach(r => {
-        if (r.contralor && r.contralor.trim()) {
-          const c = r.contralor.trim();
-          if (!counts[c]) counts[c] = 0;
+        if (!matchesRecordFacet(r, 'sociedad')) return;
+        const soc = cleanSociedadValue(r.sociedad);
+        if (soc) set.add(soc);
+      });
+    } else {
+      data.forEach(d => {
+        if (!matchesContralorList(d.contralor, selectedContralores)) return;
+        const soc = cleanSociedadValue(d.sociedad);
+        if (soc) set.add(soc);
+      });
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [data, rawRecords, selectedYear, selectedPeriodos, selectedContralores, selectedSociedades, viewMode]);
+
+  // Lista dinámica de contralores disponibles con conteo de sociedades únicas, acorde a los demás filtros
+  const availableContraloresWithCount = useMemo(() => {
+    const socSets = new Map<string, Set<string>>();
+    selectedContralores.forEach(c => {
+      if (!socSets.has(c)) socSets.set(c, new Set<string>());
+    });
+
+    if (rawRecords && rawRecords.length > 0) {
+      rawRecords.forEach(r => {
+        if (!matchesRecordFacet(r, 'contralor')) return;
+        if (!r.contralor || r.contralor === 'Sin Asignar' || r.contralor === 'Consolidado General') return;
+        const soc = cleanSociedadValue(r.sociedad);
+        r.contralor.split(',').forEach(c => {
+          const trimmed = c.trim();
+          if (!trimmed) return;
+          if (!socSets.has(trimmed)) socSets.set(trimmed, new Set<string>());
+          if (soc) socSets.get(trimmed)!.add(soc);
+        });
+      });
+    } else {
+      data.forEach(d => {
+        const soc = cleanSociedadValue(d.sociedad);
+        if (selectedSociedades.length > 0 && !selectedSociedades.includes(soc)) return;
+        if (d.contralor && d.contralor !== 'Sin Asignar' && d.contralor !== 'Consolidado General') {
+          d.contralor.split(',').forEach(c => {
+            const trimmed = c.trim();
+            if (!trimmed) return;
+            if (!socSets.has(trimmed)) socSets.set(trimmed, new Set<string>());
+            if (soc) socSets.get(trimmed)!.add(soc);
+          });
         }
       });
     }
-    const list = Object.keys(counts).sort().map(name => ({
-      name,
-      count: counts[name],
-    }));
-    return list;
-  }, [data, rawRecords]);
+
+    return Array.from(socSets.keys())
+      .sort((a, b) => a.localeCompare(b, 'es'))
+      .map(name => ({
+        name,
+        count: socSets.get(name)?.size || 0,
+      }));
+  }, [data, rawRecords, selectedYear, selectedPeriodos, selectedContralores, selectedSociedades, viewMode]);
 
   // Helper para alternar ordenamiento
   const handleSort = (field: SortField) => {
@@ -200,10 +305,10 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
   const resetFilters = () => {
     setViewMode('all');
     setRiskFilter('all');
-    setSelectedContralor('all');
-    setSelectedSociedad('all');
+    setSelectedContralores([]);
+    setSelectedSociedades([]);
     setSelectedYear('all');
-    setSelectedPeriodo('all');
+    setSelectedPeriodos([]);
     setQuickSearch('');
     setSortField('sociedad');
     setSortDirection('asc');
@@ -220,8 +325,8 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
         if (!dataSocSet.has(soc)) {
           const recs = rawRecords.filter(r => cleanSociedadValue(r.sociedad) === soc);
           const contralores = Array.from(new Set(recs.map(r => r.contralor).filter(Boolean))).join(', ') || 'Sin Asignar';
-          const califs = recs.map(r => r.calificacion).filter((c): c is number => typeof c === 'number' && c > 0);
-          const avgKpi = califs.length > 0 ? Number((califs.reduce((a, b) => a + b, 0) / califs.length).toFixed(1)) : 2.1;
+          const califs = recs.map(r => r.calificacion).filter((c): c is number => typeof c === 'number' && !isNaN(c));
+          const avgKpi = califs.length > 0 ? Number((califs.reduce((a, b) => a + b, 0) / califs.length).toFixed(1)) : 0;
           const noCuentas = new Set(recs.map(r => r.cuentaMayor)).size;
           additionalRows.push({
             sociedad: soc,
@@ -269,29 +374,32 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
       }
 
       // Filtro de Periodo tomado directamente de la columna PERIODO / TRIMESTRE
-      if (selectedPeriodo !== 'all' && rawRecords && rawRecords.length > 0) {
-        const selPeriod = selectedPeriodo.trim().toLowerCase();
+      const hasPeriodFilter = selectedPeriodos.length > 0 && !selectedPeriodos.includes('all');
+      if (hasPeriodFilter && rawRecords && rawRecords.length > 0) {
+        const normalizedSelected = selectedPeriodos
+          .filter((p) => p !== 'all')
+          .map((p) => p.trim().toLowerCase());
         const hasInPeriod = rawRecords.some(rec => {
           if (cleanSociedadValue(rec.sociedad) !== socClean) return false;
           if (selectedYear !== 'all' && cleanYearValue(rec.ano) !== selectedYear.trim()) return false;
           if (rec.periodo) {
             const rPeriod = String(rec.periodo).trim().toLowerCase();
-            return rPeriod === selPeriod || rPeriod.includes(selPeriod) || selPeriod.includes(rPeriod);
+            return normalizedSelected.some(
+              (selPeriod) => rPeriod === selPeriod || rPeriod.includes(selPeriod) || selPeriod.includes(rPeriod)
+            );
           }
           return true;
         });
         if (!hasInPeriod) return false;
       }
 
-      // Filtro de Contralor
-      if (selectedContralor !== 'all') {
-        if (!r.contralor || !r.contralor.toLowerCase().includes(selectedContralor.toLowerCase())) {
-          return false;
-        }
+      // Filtro de Contralor (multi-selección)
+      if (selectedContralores.length > 0 && !matchesContralorList(r.contralor, selectedContralores)) {
+        return false;
       }
 
-      // Filtro de Sociedad
-      if (selectedSociedad !== 'all' && socClean !== selectedSociedad) {
+      // Filtro de Sociedad (multi-selección)
+      if (selectedSociedades.length > 0 && !selectedSociedades.includes(socClean)) {
         return false;
       }
 
@@ -308,11 +416,11 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
         return false;
       }
       if (riskFilter === 'kpi_high') {
-        const kpiNorm = r.kpi ? (r.kpi > 10 ? r.kpi / 10 : r.kpi) : 2.1;
+        const kpiNorm = typeof r.kpi === 'number' && !isNaN(r.kpi) ? (r.kpi > 10 ? r.kpi / 10 : r.kpi) : 0;
         if (kpiNorm < 2.2) return false;
       }
       if (riskFilter === 'kpi_low') {
-        const kpiNorm = r.kpi ? (r.kpi > 10 ? r.kpi / 10 : r.kpi) : 2.1;
+        const kpiNorm = typeof r.kpi === 'number' && !isNaN(r.kpi) ? (r.kpi > 10 ? r.kpi / 10 : r.kpi) : 0;
         if (kpiNorm >= 2.2) return false;
       }
       if (riskFilter === 'top5_importe' && !top5Sociedades.includes(socClean)) {
@@ -341,12 +449,13 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
         const matchingRecords = rawRecords.filter(rec => {
           if (cleanSociedadValue(rec.sociedad) !== socClean) return false;
           if (selectedYear !== 'all' && cleanYearValue(rec.ano) !== selectedYear.trim()) return false;
-          if (selectedPeriodo !== 'all') {
-            const selPeriod = selectedPeriodo.trim().toLowerCase();
-            if (rec.periodo) {
-              const rPeriod = String(rec.periodo).trim().toLowerCase();
-              if (rPeriod !== selPeriod && !rPeriod.includes(selPeriod) && !selPeriod.includes(rPeriod)) return false;
-            }
+          if (selectedPeriodos.length > 0 && !selectedPeriodos.includes('all') && rec.periodo) {
+            const rPeriod = String(rec.periodo).trim().toLowerCase();
+            const matchesAny = selectedPeriodos
+              .filter((p) => p !== 'all')
+              .map((p) => p.trim().toLowerCase())
+              .some((selPeriod) => rPeriod === selPeriod || rPeriod.includes(selPeriod) || selPeriod.includes(rPeriod));
+            if (!matchesAny) return false;
           }
           return true;
         });
@@ -368,13 +477,13 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
           });
 
           const contralores = Array.from(new Set(matchingRecords.map(rec => rec.contralor).filter(Boolean))).join(', ');
-          const califs = matchingRecords.map(rec => rec.calificacion).filter((c): c is number => typeof c === 'number' && c > 0);
-          const avgKpi = califs.length > 0 ? Number((califs.reduce((a, b) => a + b, 0) / califs.length).toFixed(1)) : r.kpi;
+          const califs = matchingRecords.map(rec => rec.calificacion).filter((c): c is number => typeof c === 'number' && !isNaN(c));
+          const avgKpi = califs.length > 0 ? Number((califs.reduce((a, b) => a + b, 0) / califs.length).toFixed(1)) : 0;
 
           return {
             ...r,
             contralor: contralores || r.contralor,
-            kpi: avgKpi || r.kpi,
+            kpi: califs.length > 0 ? avgKpi : 0,
             noCuentas: new Set(matchingRecords.map(rec => rec.cuentaMayor)).size,
             totalPartidas: m90P + may90P,
             totalImporte: m90I + may90I,
@@ -451,7 +560,7 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
     });
 
     return result;
-  }, [data, rawRecords, selectedYear, selectedPeriodo, selectedContralor, selectedSociedad, viewMode, riskFilter, quickSearch, sortField, sortDirection, pinnedSociedades, top5Sociedades]);
+  }, [data, rawRecords, selectedYear, selectedPeriodos, selectedContralores, selectedSociedades, viewMode, riskFilter, quickSearch, sortField, sortDirection, pinnedSociedades, top5Sociedades]);
 
   // Totales calculados dinámicos
   const activeTotal = useMemo(() => {
@@ -463,10 +572,10 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
     const totP = filteredData.reduce((s, r) => s + (r.totalPartidas ?? ((r.menor90Partidas || 0) + (r.mayor90Partidas || 0))), 0);
     const totI = filteredData.reduce((s, r) => s + (r.totalImporte ?? ((r.menor90Importe || 0) + (r.mayor90Importe || 0))), 0);
 
-    const validKpis = filteredData.map(r => r.kpi).filter((k): k is number => typeof k === 'number' && k > 0);
+    const validKpis = filteredData.map(r => r.kpi).filter((k): k is number => typeof k === 'number' && !isNaN(k));
     const avgKpi = validKpis.length > 0 
       ? Number((validKpis.reduce((s, k) => s + k, 0) / validKpis.length).toFixed(1))
-      : 2.2;
+      : 0;
 
     return {
       sociedad: 'TOTAL CONSOLIDADO',
@@ -495,7 +604,7 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
         'Sociedad': socClean,
         'Contralor': r.contralor || 'Sin Asignar',
         'N° Cuentas': r.noCuentas,
-        'KPI': r.kpi ? r.kpi.toFixed(1) : '2.1',
+        'KPI': typeof r.kpi === 'number' && !isNaN(r.kpi) ? r.kpi.toFixed(1) : '0.0',
       };
 
       if (viewMode === 'all' || viewMode === 'menor90' || viewMode === 'mayor90') {
@@ -529,8 +638,8 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
       total: activeTotal,
       inThousands,
       selectedYear,
-      selectedPeriodo,
-      selectedContralor,
+      selectedPeriodo: selectedPeriodos.length === 0 || selectedPeriodos.includes('all') ? 'all' : selectedPeriodos.join(', '),
+      selectedContralor: selectedContralores.length === 0 ? 'all' : selectedContralores.join(', '),
     });
   };
 
@@ -551,7 +660,7 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
     const rows = filteredData.map((r, idx) => {
       const totP = r.totalPartidas ?? ((r.menor90Partidas || 0) + (r.mayor90Partidas || 0));
       const totI = r.totalImporte ?? ((r.menor90Importe || 0) + (r.mayor90Importe || 0));
-      const kpiStr = r.kpi ? r.kpi.toFixed(1) : '2.1';
+      const kpiStr = typeof r.kpi === 'number' && !isNaN(r.kpi) ? r.kpi.toFixed(1) : '0.0';
       const socClean = cleanSociedadValue(r.sociedad);
 
       const line = [idx + 1, socClean, r.contralor || 'Sin Asignar', r.noCuentas, kpiStr];
@@ -595,12 +704,13 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
     return rawRecords.filter(r => {
       if (cleanSociedadValue(r.sociedad) !== socClean) return false;
       if (selectedYear !== 'all' && cleanYearValue(r.ano) !== selectedYear.trim()) return false;
-      if (selectedPeriodo !== 'all') {
-        const selPeriod = selectedPeriodo.trim().toLowerCase();
-        if (r.periodo) {
-          const rPeriod = String(r.periodo).trim().toLowerCase();
-          if (rPeriod !== selPeriod && !rPeriod.includes(selPeriod) && !selPeriod.includes(rPeriod)) return false;
-        }
+      if (selectedPeriodos.length > 0 && !selectedPeriodos.includes('all') && r.periodo) {
+        const rPeriod = String(r.periodo).trim().toLowerCase();
+        const matchesAny = selectedPeriodos
+          .filter((p) => p !== 'all')
+          .map((p) => p.trim().toLowerCase())
+          .some((selPeriod) => rPeriod === selPeriod || rPeriod.includes(selPeriod) || selPeriod.includes(rPeriod));
+        if (!matchesAny) return false;
       }
       return true;
     });
@@ -630,7 +740,7 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
       <div className="bg-gradient-to-r from-[#8A185B] via-[#7D1A56] to-[#661144] text-white px-6 sm:px-8 py-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl sm:text-3xl font-bold font-serif text-white tracking-tight">
-            Resumen por Sociedad, Contralor y Antiguedad
+            Resumen por Sociedad, Contralor y Antigüedad
           </h2>
         </div>
 
@@ -742,7 +852,7 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
             </button>
           </div>
 
-          {(selectedContralor !== 'all' || selectedSociedad !== 'all' || selectedYear !== 'all' || selectedPeriodo !== 'all' || quickSearch) && (
+          {(selectedContralores.length > 0 || selectedSociedades.length > 0 || selectedYear !== 'all' || (selectedPeriodos.length > 0 && !selectedPeriodos.includes('all')) || quickSearch) && (
             <button
               onClick={resetFilters}
               className="text-xs font-black text-[#8A185B] hover:underline flex items-center gap-1 cursor-pointer py-1 px-2"
@@ -774,8 +884,9 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
             allLabel="Todos los periodos (acum)"
             allBadge={`${availablePeriodos.length}`}
             options={periodoOptions}
-            selected={selectedPeriodo}
-            onChange={setSelectedPeriodo}
+            selected={selectedPeriodos}
+            onChange={(vals: string[]) => setSelectedPeriodos(vals)}
+            isMultiSelect={true}
           />
 
           {/* Card 3: CONTRALOR */}
@@ -784,8 +895,9 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
             allLabel="Todos los Contralores"
             allBadge={`${availableContraloresWithCount.length} Contralores`}
             options={availableContraloresWithCount.map(c => ({ value: c.name, label: c.name, badge: `${c.count} soc.` }))}
-            selected={selectedContralor}
-            onChange={setSelectedContralor}
+            selected={selectedContralores}
+            onChange={(vals: string[]) => setSelectedContralores(vals)}
+            isMultiSelect={true}
             enableSearch={true}
             searchPlaceholder="Buscar contralor..."
           />
@@ -796,8 +908,9 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
             allLabel="Todas las Sociedades"
             allBadge={`${availableSociedades.length}`}
             options={availableSociedades.map(s => ({ value: s, label: `Sociedad ${cleanSociedadValue(s)}`, badge: `Soc. ${cleanSociedadValue(s)}` }))}
-            selected={selectedSociedad}
-            onChange={setSelectedSociedad}
+            selected={selectedSociedades}
+            onChange={(vals: string[]) => setSelectedSociedades(vals)}
+            isMultiSelect={true}
             enableSearch={true}
             searchPlaceholder="Buscar sociedad..."
           />
@@ -886,7 +999,7 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
                     </div>
                     <span className="font-semibold text-slate-800 truncate">{row.contralor || 'Sin Asignar'}</span>
                     <span className="ml-auto px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[#8A185B] font-bold text-[11px]">
-                      KPI {row.kpi ? (row.kpi > 10 ? (row.kpi / 10).toFixed(1) : row.kpi.toFixed(1)) : '2.1'}
+                      KPI {typeof row.kpi === 'number' && !isNaN(row.kpi) ? (row.kpi > 10 ? (row.kpi / 10).toFixed(1) : row.kpi.toFixed(1)) : '0.0'}
                     </span>
                   </div>
 
@@ -1119,7 +1232,7 @@ export const SociedadMayor90Table: React.FC<SociedadMayor90TableProps> = ({
                   const isExpanded = expandedSociedad === socClean;
                   const totPartidas = row.totalPartidas ?? ((row.menor90Partidas || 0) + (row.mayor90Partidas || 0));
                   const totImporte = row.totalImporte ?? ((row.menor90Importe || 0) + (row.mayor90Importe || 0));
-                  const kpiVal = row.kpi ? (row.kpi > 10 ? (row.kpi / 10).toFixed(1) : row.kpi.toFixed(1)) : '2.1';
+                  const kpiVal = typeof row.kpi === 'number' && !isNaN(row.kpi) ? (row.kpi > 10 ? (row.kpi / 10).toFixed(1) : row.kpi.toFixed(1)) : '0.0';
                   const initialLetter = row.contralor ? row.contralor.trim().charAt(0).toUpperCase() : 'C';
 
                   const m90P = row.menor90Partidas || 0;

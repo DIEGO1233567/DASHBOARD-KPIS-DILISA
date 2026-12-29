@@ -253,10 +253,11 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
         g.partidasMayor90 += r.partidasMayor90 || 0;
         g.saldoMayor90 += r.saldoMayor90 || 0;
 
+        const hasProm = r.hasPromedioFinal !== false && typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal);
         const kpiVal = typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal)
           ? r.promedioFinal
           : Number(r.promedioFinal) || 0;
-        if (kpiVal > 0) {
+        if (hasProm && kpiVal >= 0) {
           g.kpiSum += kpiVal;
           g.kpiCount += 1;
         }
@@ -326,10 +327,11 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
         g.partidasMayor90 += r.partidasMayor90 || 0;
         g.saldoMayor90 += r.saldoMayor90 || 0;
 
+        const hasProm = r.hasPromedioFinal !== false && typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal);
         const kpiVal = typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal)
           ? r.promedioFinal
           : Number(r.promedioFinal) || 0;
-        if (kpiVal > 0) {
+        if (hasProm && kpiVal >= 0) {
           g.kpiSum += kpiVal;
           g.kpiCount += 1;
         }
@@ -400,10 +402,11 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
         g.partidasMayor90 += r.partidasMayor90 || 0;
         g.saldoMayor90 += r.saldoMayor90 || 0;
 
+        const hasProm = r.hasPromedioFinal !== false && typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal);
         const kpiVal = typeof r.promedioFinal === 'number' && !isNaN(r.promedioFinal)
           ? r.promedioFinal
           : Number(r.promedioFinal) || 0;
-        if (kpiVal > 0) {
+        if (hasProm && kpiVal >= 0) {
           g.kpiSum += kpiVal;
           g.kpiCount += 1;
         }
@@ -501,7 +504,7 @@ export const AreaAntiguedadTable: React.FC<AreaAntiguedadTableProps> = ({
     const totalPartidasAll = totalPartidasMenor + totalPartidasMayor;
     const totalSaldoAll = totalSaldoMenor + totalSaldoMayor;
 
-    const kpiItems = filteredData.filter(d => (d.kpiProm || 0) > 0);
+    const kpiItems = filteredData.filter(d => typeof d.kpiProm === 'number' && !isNaN(d.kpiProm));
     const totalKpiWeighted = kpiItems.reduce((acc, curr) => acc + (curr.kpiProm || 0) * (curr.totalPartidas || 1), 0);
     const totalKpiWeight = kpiItems.reduce((acc, curr) => acc + (curr.totalPartidas || 1), 0);
     const globalKpiProm = totalKpiWeight > 0 ? Number((totalKpiWeighted / totalKpiWeight).toFixed(1)) : 0;
