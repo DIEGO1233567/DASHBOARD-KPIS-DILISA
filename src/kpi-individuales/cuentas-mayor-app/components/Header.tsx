@@ -3,8 +3,6 @@ import {
   FileSpreadsheet,
   SlidersHorizontal,
   FileText,
-  RefreshCw,
-  LogIn,
   CheckCircle2,
 } from 'lucide-react';
 
@@ -28,12 +26,9 @@ export const Header: React.FC<HeaderProps> = ({
   onExportAllPDF,
   recordCount = 0,
   sheetName,
-  isSyncing = false,
   hasGoogleAuth = false,
   googleUserEmail,
   lastSyncTime,
-  onSyncSheets,
-  onGoogleLogin,
 }) => {
   return (
     <header className="bg-gradient-to-r from-[#8A185B] via-[#7D1A56] to-[#661144] text-white relative z-20 shadow-md">
@@ -80,31 +75,6 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Action buttons */}
           <div className="flex items-center gap-2.5 flex-wrap self-start lg:self-center">
-            {!hasGoogleAuth && (
-              <button
-                id="btn-cuentas-mayor-google-login"
-                type="button"
-                onClick={onGoogleLogin}
-                disabled={isSyncing}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black bg-white text-[#8A185B] hover:bg-pink-50 transition-all shadow-sm active:scale-98 cursor-pointer disabled:opacity-60"
-              >
-                <LogIn className="w-4 h-4 text-[#8A185B]" />
-                <span>Conectar Google</span>
-              </button>
-            )}
-
-            <button
-              id="btn-sync-cuentas-mayor-sheets"
-              type="button"
-              onClick={onSyncSheets}
-              disabled={isSyncing}
-              title="Actualizar información en vivo desde Google Sheets"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black bg-white text-[#8A185B] hover:bg-[#FAF6F8] transition-all shadow-md hover:shadow-lg active:scale-98 cursor-pointer disabled:opacity-60"
-            >
-              <RefreshCw className={`w-4 h-4 text-[#8A185B] ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>{isSyncing ? 'Sincronizando...' : 'Sincronizar Sheets'}</span>
-            </button>
-
             {recordCount > 0 && (
               <button
                 type="button"

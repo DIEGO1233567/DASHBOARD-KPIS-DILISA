@@ -1,9 +1,7 @@
 import React from 'react';
 import {
-  RefreshCw,
   Layers,
   FileText,
-  LogIn,
   CheckCircle2,
 } from 'lucide-react';
 
@@ -24,12 +22,9 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   totalRows,
   sheetName,
-  isSyncing = false,
   hasGoogleAuth = false,
   googleUserEmail,
   lastSyncTime,
-  onSyncSheets,
-  onGoogleLogin,
   onExportExecutivePdf,
 }) => {
   return (
@@ -91,30 +86,6 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             )}
 
-            {!hasGoogleAuth && (
-              <button
-                id="btn-interempresas-google-login"
-                type="button"
-                onClick={onGoogleLogin}
-                disabled={isSyncing}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black bg-white text-[#8A185B] hover:bg-pink-50 transition-all shadow-sm active:scale-98 cursor-pointer disabled:opacity-60"
-              >
-                <LogIn className="w-3.5 h-3.5 text-[#8A185B]" />
-                <span>Conectar Google</span>
-              </button>
-            )}
-
-            <button
-              id="btn-sync-interempresas-sheets"
-              type="button"
-              onClick={onSyncSheets}
-              disabled={isSyncing}
-              title="Actualizar información en vivo desde Google Sheets"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black bg-white text-[#8A185B] hover:bg-pink-50 transition-all shadow-sm active:scale-98 cursor-pointer disabled:opacity-60"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 text-[#8A185B] ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>{isSyncing ? 'Sincronizando...' : 'Sincronizar Sheets'}</span>
-            </button>
 
             <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black bg-white/10 text-white border border-white/20">
               <Layers className="w-3.5 h-3.5 text-pink-300" />

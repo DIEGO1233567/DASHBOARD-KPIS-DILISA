@@ -90,8 +90,52 @@ export interface MercaderiasSheetData {
   sheetTitle: string;
 }
 
+export interface InventarioSummaryRecord {
+  id: string;
+  ano: string;
+  mes: string;
+  periodo: string;
+  sociedad: string;
+  razonSocial: string;
+  rubro: string;
+  rubroTipo: 'inventarios' | 'costo_ventas' | 'otros';
+  contralor: string;
+  sistemaSap: number | null;
+  sistemaBw: number | null;
+  diferencia: number | null;
+  kpi: number | null;
+}
+
+export interface InventarioDetailRecord {
+  id: string;
+  ano: string;
+  mes: string;
+  periodo: string;
+  sociedad: string;
+  razonSocial: string;
+  rubro: string;
+  rubroTipo: 'inventarios' | 'costo_ventas' | 'otros';
+  contralor: string;
+  concepto: string;
+  importe: number;
+}
+
+export interface InventarioCtoVtasSheetData {
+  summaryRows: InventarioSummaryRecord[];
+  detailRows: InventarioDetailRecord[];
+  availablePeriodos: string[];
+  availableYears: string[];
+  availableSociedades: { sociedad: string; razonSocial: string; label: string }[];
+  quartersKpi: Record<string, number>;
+  kpiGlobal: number;
+  contralorResponsable: string;
+  sociedadPrincipal: string;
+  sheetTitle: string;
+}
+
 export interface OperativosSheetsBundle {
   credito: CarteraCreditoSheetData | null;
+  inventario: InventarioCtoVtasSheetData | null;
   proveedores: ProveedoresSheetData | null;
   ligado: LigadoSheetData | null;
   mercaderias: MercaderiasSheetData | null;
@@ -1936,7 +1980,326 @@ export function parseMercaderiasMatrix(matrix: unknown[][], sheetTitle: string):
   };
 }
 
-function findMatchingTab(tabs: InspectedSheetTab[], target: 'CREDITO' | 'PROVEEDORES' | 'LIGADO' | 'MERCADERIAS'): InspectedSheetTab | null {
+function parseInventarioAmount(value: unknown, usesEuropeanDots: boolean): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  const raw = String(value ?? '').trim();
+  if (!raw || raw === '-' || raw === '—' || raw === 'N/A' || raw === 'n/a') {
+    return null;
+  }
+  const isParenNeg = /^\(.*\)$/.test(raw);
+  const stripped = raw
+    .replace(/[()]/g, '')
+    .replace(/[$MXN\s]/gi, '');
+
+  // Handle Spanish/European thousands separator with single or multiple dots (e.g. "873.867" or "35.776.295.287")
+  if (usesEuropeanDots && !stripped.includes(',') && /^-?\d{1,3}(\.\d{3})+$/.test(stripped)) {
+    const num = Number(stripped.replace(/\./g, ''));
+    if (Number.isFinite(num)) {
+      return isParenNeg ? -Math.abs(num) : num;
+    }
+  }
+  return parseSheetNumber(value);
+}
+
+function classifyInventarioRubroTipo(rubro: string): 'inventarios' | 'costo_ventas' | 'otros' {
+  const norm = normalizeText(rubro);
+  if (norm.includes('inventario')) return 'inventarios';
+  if (norm.includes('costo') || norm.includes('cto')) return 'costo_ventas';
+  return 'otros';
+}
+
+function cleanSociedadCode(raw: unknown): string {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return String(Math.trunc(raw));
+  }
+  const trimmed = String(raw ?? '').trim();
+  if (/^\d+\.0+$/.test(trimmed)) {
+    return trimmed.replace(/\.0+$/, '');
+  }
+  return trimmed;
+}
+
+function cleanInventarioYear(raw: unknown): string {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const intYr = Math.trunc(raw);
+    return intYr >= 1900 && intYr <= 2100 ? String(intYr) : '';
+  }
+  const s = String(raw ?? '').trim();
+  const m = s.match(/\b(20\d{2})\b/);
+  return m ? m[1] : s;
+}
+
+export function parseInventarioCtoVtasMatrix(
+  matrix: unknown[][],
+  sheetTitle: string
+): InventarioCtoVtasSheetData {
+  const allRows = (matrix || []).filter(
+    (r) => Array.isArray(r) && r.some((c) => String(c ?? '').trim() !== '')
+  );
+
+  // Locate header row across the top 25 non-empty rows
+  let headerRowIdx = 0;
+  let bestScore = -1;
+  for (let r = 0; r < Math.min(allRows.length, 25); r++) {
+    const normCells = allRows[r].map(normalizeText);
+    let score = 0;
+    if (normCells.some((c) => c === 'periodo' || c === 'trimestre')) score += 10;
+    if (normCells.some((c) => c === 'sociedad')) score += 10;
+    if (normCells.some((c) => c === 'rubro')) score += 15;
+    if (normCells.some((c) => c === 'contralor')) score += 10;
+    if (normCells.some((c) => c === 'concepto')) score += 15;
+    if (normCells.some((c) => c === 'importe')) score += 12;
+    if (normCells.some((c) => c.includes('sistema sap') || c === 'sap')) score += 15;
+    if (normCells.some((c) => c.includes('sistema bw') || c === 'bw')) score += 15;
+    if (normCells.some((c) => c === 'diferencia' || c.includes('diferencia'))) score += 12;
+    if (normCells.some((c) => c === 'kpi')) score += 10;
+    if (normCells.some((c) => c === 'ano' || c === 'anio' || c === 'year')) score += 5;
+    if (normCells.some((c) => c === 'mes')) score += 5;
+    if (score > bestScore) {
+      bestScore = score;
+      headerRowIdx = r;
+    }
+  }
+
+  const headerRow = allRows[headerRowIdx] || [];
+  const normHeaders = headerRow.map(normalizeText);
+
+  const findCol = (pred: (h: string, idx: number) => boolean): number =>
+    normHeaders.findIndex((h, idx) => Boolean(h) && pred(h, idx));
+
+  const anoCol = findCol((h) => h === 'ano' || h === 'anio' || h === 'year');
+  const mesCol = findCol((h) => h === 'mes' || h === 'month');
+  const periodoCol = findCol((h) => h === 'periodo' || h === 'trimestre' || h === 'quarter' || h === 'q');
+  const sociedadCol = findCol((h) => h === 'sociedad' || h === 'soc' || h === 'clave sociedad');
+  const razonSocialCol = findCol((h) => h === 'razon social' || h.includes('razon social') || h === 'empresa');
+  const rubroCol = findCol((h) => h === 'rubro' || h.includes('rubro'));
+  const contralorCol = findCol((h) => h === 'contralor' || h.includes('contralor') || h.includes('responsable'));
+  const conceptoCol = findCol((h) => h === 'concepto' || h.includes('concepto') || h.includes('partida'));
+  const importeCol = findCol((h) => h === 'importe' || h.includes('importe') || h === 'monto');
+  const sapCol = findCol((h) => h === 'sistema sap' || h.includes('sistema sap') || h === 'sap');
+  const bwCol = findCol((h) => h === 'sistema bw' || h.includes('sistema bw') || h === 'bw');
+  const diferenciaCol = findCol((h) => h === 'diferencia' || h.includes('diferencia') || h === 'dif');
+  const kpiCol = findCol((h) => h === 'kpi' || h.includes('kpi') || h.includes('calificacion'));
+
+  // Detect whether string numbers in this sheet use European/Spanish dot-thousands & comma-decimals
+  let usesEuropeanDots = false;
+  const amountCols = [importeCol, sapCol, bwCol, diferenciaCol].filter((c) => c >= 0);
+  for (let r = headerRowIdx + 1; r < allRows.length && !usesEuropeanDots; r++) {
+    const row = allRows[r];
+    for (const c of amountCols) {
+      const val = row[c];
+      if (typeof val === 'string') {
+        const s = val.replace(/[()$MXN\s]/gi, '').trim();
+        const dotCount = (s.match(/\./g) || []).length;
+        if (dotCount > 1 || (s.includes('.') && s.includes(',') && s.lastIndexOf(',') > s.lastIndexOf('.'))) {
+          usesEuropeanDots = true;
+          break;
+        }
+      }
+    }
+    if (!usesEuropeanDots && kpiCol >= 0 && typeof row[kpiCol] === 'string') {
+      const kStr = row[kpiCol].trim();
+      if (/^\d+,\d{1,2}$/.test(kStr)) {
+        usesEuropeanDots = true;
+      }
+    }
+  }
+
+  const summaryRows: InventarioSummaryRecord[] = [];
+  const detailRows: InventarioDetailRecord[] = [];
+  const periodsSet = new Set<string>();
+  const yearsSet = new Set<string>();
+  const sociedadesMap = new Map<string, { sociedad: string; razonSocial: string }>();
+  const contraloresSet = new Set<string>();
+
+  for (let r = headerRowIdx + 1; r < allRows.length; r++) {
+    const row = allRows[r];
+    const rawRubro = rubroCol >= 0 ? String(row[rubroCol] ?? '').trim() : '';
+    const rawPeriodo = periodoCol >= 0 ? String(row[periodoCol] ?? '').trim() : '';
+    const rawConcepto = conceptoCol >= 0 ? String(row[conceptoCol] ?? '').trim() : '';
+
+    // Skip repeated header rows
+    if (normalizeText(rawRubro) === 'rubro' && normalizeText(rawPeriodo) === 'periodo') {
+      continue;
+    }
+
+    const normRubro = normalizeText(rawRubro);
+    const normConcepto = normalizeText(rawConcepto);
+    if (
+      normRubro === 'total' ||
+      normRubro.startsWith('total ') ||
+      normConcepto === 'total' ||
+      normConcepto.startsWith('total partidas')
+    ) {
+      continue;
+    }
+
+    const ano = anoCol >= 0 ? cleanInventarioYear(row[anoCol]) : '';
+    const mes = mesCol >= 0 ? String(row[mesCol] ?? '').trim() : '';
+    const normalizedQ = normalizeQuarterCode(rawPeriodo, 'Q_FIRST');
+    const periodo = normalizedQ || rawPeriodo || '';
+    const sociedad = sociedadCol >= 0 ? cleanSociedadCode(row[sociedadCol]) : '';
+    const razonSocial = razonSocialCol >= 0 ? String(row[razonSocialCol] ?? '').trim() : '';
+    const contralor = contralorCol >= 0 ? String(row[contralorCol] ?? '').trim() : '';
+
+    const importe = importeCol >= 0 ? parseInventarioAmount(row[importeCol], usesEuropeanDots) : null;
+    const sistemaSap = sapCol >= 0 ? parseInventarioAmount(row[sapCol], usesEuropeanDots) : null;
+    const sistemaBw = bwCol >= 0 ? parseInventarioAmount(row[bwCol], usesEuropeanDots) : null;
+    const rawDiferencia = diferenciaCol >= 0 ? parseInventarioAmount(row[diferenciaCol], usesEuropeanDots) : null;
+    const kpiRaw = kpiCol >= 0 ? parseSheetNumber(row[kpiCol]) : null;
+    const kpi = kpiRaw !== null ? Number(kpiRaw.toFixed(1)) : null;
+
+    const hasSummaryValues =
+      sistemaSap !== null || sistemaBw !== null || rawDiferencia !== null || kpi !== null;
+    const isSummaryRow = rawConcepto === '' && hasSummaryValues;
+    const isDetailRow = rawConcepto !== '' && importe !== null;
+
+    if (!isSummaryRow && !isDetailRow) {
+      continue;
+    }
+
+    const rubroTipo = classifyInventarioRubroTipo(rawRubro);
+
+    if (periodo) periodsSet.add(periodo);
+    if (ano) yearsSet.add(ano);
+    if (sociedad) {
+      const existingSoc = sociedadesMap.get(sociedad);
+      if (!existingSoc) {
+        sociedadesMap.set(sociedad, { sociedad, razonSocial });
+      } else if (!existingSoc.razonSocial && razonSocial) {
+        existingSoc.razonSocial = razonSocial;
+      }
+    }
+    if (contralor) contraloresSet.add(contralor);
+
+    if (isSummaryRow) {
+      const diferencia =
+        rawDiferencia !== null
+          ? rawDiferencia
+          : sistemaSap !== null && sistemaBw !== null
+          ? sistemaBw - sistemaSap
+          : null;
+
+      summaryRows.push({
+        id: `inv-sum-${r}-${periodo || 'na'}-${sociedad || 'na'}-${normRubro.replace(/\s+/g, '-')}`,
+        ano,
+        mes,
+        periodo,
+        sociedad,
+        razonSocial,
+        rubro: rawRubro || 'Sin rubro',
+        rubroTipo,
+        contralor,
+        sistemaSap,
+        sistemaBw,
+        diferencia,
+        kpi,
+      });
+    } else if (isDetailRow && importe !== null) {
+      detailRows.push({
+        id: `inv-det-${r}-${periodo || 'na'}-${sociedad || 'na'}-${normConcepto.slice(0, 24).replace(/\s+/g, '-')}`,
+        ano,
+        mes,
+        periodo,
+        sociedad,
+        razonSocial,
+        rubro: rawRubro || 'Sin rubro',
+        rubroTipo,
+        contralor,
+        concepto: rawConcepto,
+        importe,
+      });
+    }
+  }
+
+  const availablePeriodos = Array.from(periodsSet).sort((a, b) => {
+    const qa = normalizeQuarterCode(a, 'Q_FIRST');
+    const qb = normalizeQuarterCode(b, 'Q_FIRST');
+    if (qa && qb) {
+      return (Number(qa.replace(/\D/g, '')) || 99) - (Number(qb.replace(/\D/g, '')) || 99);
+    }
+    if (qa) return -1;
+    if (qb) return 1;
+    return a.localeCompare(b, 'es', { numeric: true });
+  });
+
+  const availableYears = Array.from(yearsSet).sort((a, b) => b.localeCompare(a));
+
+  const availableSociedades = Array.from(sociedadesMap.values())
+    .sort((a, b) => a.sociedad.localeCompare(b.sociedad, undefined, { numeric: true }))
+    .map((s) => ({
+      ...s,
+      label: s.razonSocial ? `${s.sociedad} - ${s.razonSocial}` : s.sociedad,
+    }));
+
+  const quartersKpi: Record<string, number> = {};
+  availablePeriodos.forEach((p) => {
+    const vals = summaryRows
+      .filter((row) => row.periodo === p && typeof row.kpi === 'number' && Number.isFinite(row.kpi))
+      .map((row) => row.kpi as number);
+    if (vals.length > 0) {
+      quartersKpi[p] = Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1));
+    }
+  });
+
+  const allKpis = summaryRows
+    .map((row) => row.kpi)
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  const kpiGlobal =
+    allKpis.length > 0
+      ? Number((allKpis.reduce((a, b) => a + b, 0) / allKpis.length).toFixed(1))
+      : 0;
+
+  const contralorResponsable =
+    contraloresSet.size > 0
+      ? Array.from(contraloresSet).join(' / ').toUpperCase()
+      : 'SIN ASIGNAR';
+
+  const sociedadPrincipal =
+    availableSociedades.length > 0 ? availableSociedades[0].label : '';
+
+  return {
+    summaryRows,
+    detailRows,
+    availablePeriodos,
+    availableYears,
+    availableSociedades,
+    quartersKpi,
+    kpiGlobal,
+    contralorResponsable,
+    sociedadPrincipal,
+    sheetTitle,
+  };
+}
+
+function findMatchingTab(
+  tabs: InspectedSheetTab[],
+  target: 'CREDITO' | 'INVENTARIO' | 'PROVEEDORES' | 'LIGADO' | 'MERCADERIAS'
+): InspectedSheetTab | null {
+  if (target === 'INVENTARIO') {
+    const exactInv = tabs.find((t) => {
+      const n = normalizeText(t.title);
+      return (
+        n === 'inventario cto ventas' ||
+        n === 'inventario cto vtas' ||
+        n === 'inventario costo de ventas' ||
+        n === 'inventario / costo de ventas' ||
+        n === 'inventarios cto ventas'
+      );
+    });
+    if (exactInv) return exactInv;
+
+    const comboInv = tabs.find((t) => {
+      const n = normalizeText(t.title);
+      return n.includes('inventario') && (n.includes('cto') || n.includes('costo') || n.includes('venta'));
+    });
+    if (comboInv) return comboInv;
+
+    return tabs.find((t) => normalizeText(t.title).includes('inventario')) || null;
+  }
+
   const targetNorm = normalizeText(target);
   const exact = tabs.find((t) => normalizeText(t.title) === targetNorm);
   if (exact) return exact;
@@ -2006,7 +2369,11 @@ export async function syncOperativosFromGoogleSheets(accessToken?: string): Prom
     const warnings: string[] = [];
 
     const sheetMatrices: Record<string, unknown[][]> = {};
-    const resolvedTitles: Partial<Record<'CREDITO' | 'PROVEEDORES' | 'LIGADO' | 'MERCADERIAS', string>> = {};
+    const resolvedTitles: Partial<
+      Record<'CREDITO' | 'INVENTARIO' | 'PROVEEDORES' | 'LIGADO' | 'MERCADERIAS', string>
+    > = {};
+
+    const targetKeys = ['CREDITO', 'INVENTARIO', 'PROVEEDORES', 'LIGADO', 'MERCADERIAS'] as const;
 
     if (inspectData.kind === 'binary') {
       const dlRes = await fetch(
@@ -2022,24 +2389,23 @@ export async function syncOperativosFromGoogleSheets(accessToken?: string): Prom
         sheetId: idx,
         title: name,
       }));
-      (['CREDITO', 'PROVEEDORES', 'LIGADO', 'MERCADERIAS'] as const).forEach((key) => {
+      targetKeys.forEach((key) => {
         const match = findMatchingTab(tabs, key);
         if (match) {
           resolvedTitles[key] = match.title;
           const ws = workbook.Sheets[match.title];
           sheetMatrices[key] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' }) as unknown[][];
         } else {
-          warnings.push(`No se encontró la hoja "${key}" en el archivo.`);
+          warnings.push(`No se encontró la hoja "${key === 'INVENTARIO' ? 'INVENTARIO CTO VENTAS' : key}" en el archivo.`);
         }
       });
     } else {
       const tabs = (inspectData.sheets || inspectData.tabs || []) as InspectedSheetTab[];
-      const targetKeys = ['CREDITO', 'PROVEEDORES', 'LIGADO', 'MERCADERIAS'] as const;
       await Promise.all(
         targetKeys.map(async (key) => {
           const match = findMatchingTab(tabs, key);
           if (!match) {
-            warnings.push(`No se encontró la hoja "${key}" en Google Sheets.`);
+            warnings.push(`No se encontró la hoja "${key === 'INVENTARIO' ? 'INVENTARIO CTO VENTAS' : key}" en Google Sheets.`);
             return;
           }
           resolvedTitles[key] = match.title;
@@ -2073,6 +2439,12 @@ export async function syncOperativosFromGoogleSheets(accessToken?: string): Prom
     const credito = sheetMatrices.CREDITO
       ? parseCreditoMatrix(sheetMatrices.CREDITO, resolvedTitles.CREDITO || 'CREDITO')
       : null;
+    const inventario = sheetMatrices.INVENTARIO
+      ? parseInventarioCtoVtasMatrix(
+          sheetMatrices.INVENTARIO,
+          resolvedTitles.INVENTARIO || 'INVENTARIO CTO VENTAS'
+        )
+      : null;
     const proveedores = sheetMatrices.PROVEEDORES
       ? parseProveedoresMatrix(sheetMatrices.PROVEEDORES, resolvedTitles.PROVEEDORES || 'PROVEEDORES')
       : null;
@@ -2085,6 +2457,7 @@ export async function syncOperativosFromGoogleSheets(accessToken?: string): Prom
 
     return {
       credito,
+      inventario,
       proveedores,
       ligado,
       mercaderias,

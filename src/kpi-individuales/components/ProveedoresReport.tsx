@@ -6,8 +6,6 @@ import {
   Building2,
   ExternalLink,
   Link2,
-  LogIn,
-  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -32,11 +30,7 @@ export const ProveedoresReport: React.FC<ProveedoresReportProps> = ({
 }) => {
   const {
     proveedores,
-    isSyncing,
-    needsAuth,
     syncError,
-    refreshFromSheets,
-    connectGoogleAndSync,
   } = useOperativosSheets(true);
 
   const [driveUrl, setDriveUrl] = useState<string>(() => {
@@ -189,29 +183,6 @@ export const ProveedoresReport: React.FC<ProveedoresReportProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-end md:self-center">
-          {needsAuth ? (
-            <button
-              type="button"
-              onClick={() => void connectGoogleAndSync()}
-              disabled={isSyncing}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-300 transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-60"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              Conectar Google Sheets
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void refreshFromSheets()}
-              disabled={isSyncing}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-white/15 hover:bg-white/25 text-white border border-white/30 transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-60"
-              title="Actualizar Proveedores desde Google Sheets (hoja PROVEEDORES)"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              {isSyncing ? 'Sincronizando...' : 'Actualizar Sheets'}
-            </button>
-          )}
-
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-amber-500 text-white border border-amber-400 shadow-2xs">
             <AlertTriangle className="w-3.5 h-3.5 text-white" />
             EN SEGUIMIENTO (KPI {kpiGlobal.toFixed(1)})

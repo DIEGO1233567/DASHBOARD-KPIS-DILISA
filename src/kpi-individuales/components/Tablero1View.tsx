@@ -24,8 +24,6 @@ import {
   Link2,
   Receipt,
   FileSpreadsheet,
-  LogIn,
-  RefreshCw,
   CreditCard,
   Package,
   Building,
@@ -72,14 +70,11 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
   const { dbState } = useKpiDatabase();
   const {
     credito,
+    inventario,
     proveedores,
     ligado,
     mercaderias,
-    isSyncing: isSyncingOperativos,
-    needsAuth: needsOperativosAuth,
     syncError: operativosSyncError,
-    refreshFromSheets: refreshOperativosFromSheets,
-    connectGoogleAndSync: connectOperativosGoogle,
   } = useOperativosSheets(true);
 
   // Normalizador de texto para búsquedas y comparaciones sin acentos
@@ -399,6 +394,12 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
           kpi: Number.isFinite(credito.kpiGlobal) ? credito.kpiGlobal : r.kpi,
         };
       }
+      if (r.id === 'rubro-inventario-cto-vtas' && inventario) {
+        return {
+          ...r,
+          kpi: Number.isFinite(inventario.kpiGlobal) ? inventario.kpiGlobal : r.kpi,
+        };
+      }
       if (r.id === 'rubro-proveedores' && proveedores) {
         return {
           ...r,
@@ -431,7 +432,7 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
       }
       return r;
     });
-  }, [indexRubros, dbState.kpis, credito, proveedores, ligado, mercaderias]);
+  }, [indexRubros, dbState.kpis, credito, inventario, proveedores, ligado, mercaderias]);
 
   const getRubroNumber = (id: string, fallback: number): number => {
     const found = liveIndexRubros.find((r) => r.id === id);
@@ -935,29 +936,6 @@ export const Tablero1View: React.FC<Tablero1ViewProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-3 self-start sm:self-auto flex-wrap">
-            {needsOperativosAuth ? (
-              <button
-                type="button"
-                onClick={connectOperativosGoogle}
-                disabled={isSyncingOperativos}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-amber-400 hover:bg-amber-300 text-slate-900 border border-amber-200 transition-all shadow-2xs cursor-pointer disabled:opacity-60"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                {isSyncingOperativos ? 'Conectando...' : 'Conectar Google Sheets'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void refreshOperativosFromSheets()}
-                disabled={isSyncingOperativos}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-white/15 hover:bg-white/25 text-white border border-white/30 transition-all shadow-2xs cursor-pointer disabled:opacity-60"
-                title="Actualizar Ligado desde Google Sheets (hoja LIGADO)"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOperativos ? 'animate-spin' : ''}`} />
-                {isSyncingOperativos ? 'Sincronizando...' : 'Actualizar Sheets'}
-              </button>
-            )}
-
             {/* Botón Ver detalle y añadir liga (Ligado Contabilidad) */}
             <div className="inline-flex items-center gap-1.5 p-0.5">
               <button

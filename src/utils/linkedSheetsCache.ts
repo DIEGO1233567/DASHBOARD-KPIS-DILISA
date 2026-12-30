@@ -6,6 +6,7 @@ import type { SheetMetadata } from '../kpi-individuales/cuentas-mayor-app/utils/
 
 import type {
   CarteraCreditoSheetData,
+  InventarioCtoVtasSheetData,
   LigadoSheetData,
   MercaderiasSheetData,
   OperativosSheetsBundle,
@@ -24,6 +25,7 @@ export type LinkedSheetCacheKey =
   | 'imss'
   | 'cuentas-mayor'
   | 'credito'
+  | 'inventario'
   | 'proveedores'
   | 'ligado'
   | 'mercaderias';
@@ -51,8 +53,12 @@ export interface SinglePayloadCachedDataset<T> {
 }
 
 const DATASET_CACHE_SCHEMA_VERSION = 2;
-const SINGLE_PAYLOAD_SCHEMA_VERSIONS: Record<'credito' | 'proveedores' | 'ligado' | 'mercaderias', number> = {
+const SINGLE_PAYLOAD_SCHEMA_VERSIONS: Record<
+  'credito' | 'inventario' | 'proveedores' | 'ligado' | 'mercaderias',
+  number
+> = {
   credito: 3,
+  inventario: 1,
   proveedores: 2,
   ligado: 4,
   mercaderias: 2,
@@ -64,6 +70,7 @@ const memoryCache: {
   imss?: CachedSheetDataset<SocRecord>;
   cuentasMayor?: CuentasMayorCachedDataset;
   credito?: SinglePayloadCachedDataset<CarteraCreditoSheetData>;
+  inventario?: SinglePayloadCachedDataset<InventarioCtoVtasSheetData>;
   proveedores?: SinglePayloadCachedDataset<ProveedoresSheetData>;
   ligado?: SinglePayloadCachedDataset<LigadoSheetData>;
   mercaderias?: SinglePayloadCachedDataset<MercaderiasSheetData>;
@@ -368,7 +375,7 @@ export async function loadCachedCuentasMayor(): Promise<CuentasMayorCachedDatase
 }
 
 async function saveSinglePayloadCache<T>(
-  key: 'credito' | 'proveedores' | 'ligado' | 'mercaderias',
+  key: 'credito' | 'inventario' | 'proveedores' | 'ligado' | 'mercaderias',
   data: T,
   sheetName: string
 ): Promise<SinglePayloadCachedDataset<T>> {
@@ -403,7 +410,7 @@ async function saveSinglePayloadCache<T>(
 }
 
 async function loadSinglePayloadCache<T>(
-  key: 'credito' | 'proveedores' | 'ligado' | 'mercaderias'
+  key: 'credito' | 'inventario' | 'proveedores' | 'ligado' | 'mercaderias'
 ): Promise<SinglePayloadCachedDataset<T> | null> {
   const expectedVersion = SINGLE_PAYLOAD_SCHEMA_VERSIONS[key];
   const mem = (memoryCache as Record<string, SinglePayloadCachedDataset<T> | undefined>)[key];
@@ -444,6 +451,9 @@ export async function saveCachedOperativosBundle(bundle: OperativosSheetsBundle)
   if (bundle.credito) {
     tasks.push(saveSinglePayloadCache('credito', bundle.credito, bundle.credito.sheetTitle));
   }
+  if (bundle.inventario) {
+    tasks.push(saveSinglePayloadCache('inventario', bundle.inventario, bundle.inventario.sheetTitle));
+  }
   if (bundle.proveedores) {
     tasks.push(saveSinglePayloadCache('proveedores', bundle.proveedores, bundle.proveedores.sheetTitle));
   }
@@ -460,6 +470,11 @@ export const saveCachedCredito = (data: CarteraCreditoSheetData) =>
   saveSinglePayloadCache('credito', data, data.sheetTitle);
 export const loadCachedCredito = () =>
   loadSinglePayloadCache<CarteraCreditoSheetData>('credito');
+
+export const saveCachedInventario = (data: InventarioCtoVtasSheetData) =>
+  saveSinglePayloadCache('inventario', data, data.sheetTitle);
+export const loadCachedInventario = () =>
+  loadSinglePayloadCache<InventarioCtoVtasSheetData>('inventario');
 
 export const saveCachedProveedores = (data: ProveedoresSheetData) =>
   saveSinglePayloadCache('proveedores', data, data.sheetTitle);

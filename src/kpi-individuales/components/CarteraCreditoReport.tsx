@@ -1,9 +1,5 @@
 import React, { useState } from 'react';
-import {
-  ArrowUp,
-  LogIn,
-  RefreshCw,
-} from 'lucide-react';
+import { ArrowUp } from 'lucide-react';
 import { CarteraCreditoMatriz, CarteraPeriodMode } from './CarteraCreditoMatriz';
 import { PdfExportButton } from './PdfExportButton';
 import { exportCarteraCreditoPdf } from '../utils/exportCarteraCreditoPdf';
@@ -23,11 +19,7 @@ export const CarteraCreditoReport: React.FC<CarteraCreditoReportProps> = ({
   const { unit } = useCurrencyUnit();
   const {
     credito,
-    isSyncing,
-    needsAuth,
     syncError,
-    refreshFromSheets,
-    connectGoogleAndSync,
   } = useOperativosSheets(true);
 
   const [activePeriod, setActivePeriod] = useState<CarteraPeriodMode | undefined>(undefined);
@@ -84,31 +76,8 @@ export const CarteraCreditoReport: React.FC<CarteraCreditoReportProps> = ({
           </div>
         </div>
 
-        {/* Acciones: Sincronizar Sheets, PDF Dirección y Volver al Índice */}
+        {/* Acciones: PDF Dirección y Volver al Índice */}
         <div className="flex items-center gap-2.5 flex-wrap">
-          {needsAuth ? (
-            <button
-              type="button"
-              onClick={() => void connectGoogleAndSync()}
-              disabled={isSyncing}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-300 transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-60"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              Conectar Google Sheets
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void refreshFromSheets()}
-              disabled={isSyncing}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-white/15 hover:bg-white/25 text-white border border-white/30 transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-60"
-              title="Actualizar Cartera de Crédito desde Google Sheets (hoja CREDITO)"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              {isSyncing ? 'Sincronizando...' : 'Actualizar Sheets'}
-            </button>
-          )}
-
           <PdfExportButton
             elementId="rubro-cartera-credito"
             title="KPI CARTERA DE CRÉDITO"

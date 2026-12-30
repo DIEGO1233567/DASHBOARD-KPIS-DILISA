@@ -4,9 +4,7 @@ import {
   Minimize2,
   ChevronDown,
   ChevronUp,
-  RefreshCw,
   FileDown,
-  LogIn,
   CheckCircle2,
 } from 'lucide-react';
 
@@ -37,12 +35,9 @@ export const Header: React.FC<HeaderProps> = ({
   isFullscreen,
   onToggleFullscreen,
   activeSection,
-  isSyncing = false,
   hasGoogleAuth = false,
   googleUserEmail,
   lastSyncTime,
-  onSyncSheets,
-  onGoogleLogin,
   onOpenPdfModal,
 }) => {
   return (
@@ -108,30 +103,6 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             )}
 
-            {!hasGoogleAuth && (
-              <button
-                id="btn-imss-google-login"
-                type="button"
-                onClick={onGoogleLogin}
-                disabled={isSyncing}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-black bg-white text-[#8A185B] hover:bg-pink-50 transition-all shadow-sm active:scale-98 cursor-pointer disabled:opacity-60"
-              >
-                <LogIn className="w-3.5 h-3.5 text-[#8A185B]" />
-                <span>Conectar Google</span>
-              </button>
-            )}
-
-            <button
-              id="btn-sync-imss-sheets"
-              type="button"
-              onClick={onSyncSheets}
-              disabled={isSyncing}
-              title="Actualizar información en vivo desde Google Sheets"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-black bg-white text-[#8A185B] hover:bg-[#FAF6F8] transition-all shadow-md hover:shadow-lg active:scale-98 cursor-pointer disabled:opacity-60"
-            >
-              <RefreshCw className={`w-4 h-4 text-[#8A185B] ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>{isSyncing ? 'Sincronizando...' : 'Sincronizar Sheets'}</span>
-            </button>
 
             <button
               type="button"

@@ -1,13 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  RefreshCw,
   FileText,
   ChevronDown,
   Layers,
   Building2,
   Building,
   Search,
-  LogIn,
   CheckCircle2,
 } from 'lucide-react';
 
@@ -30,12 +28,9 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  isSyncing = false,
   hasGoogleAuth = false,
   googleUserEmail,
   lastSyncTime,
-  onSyncSheets,
-  onGoogleLogin,
   onExportAllPdf,
   onExportTable1Pdf,
   onExportTable2Pdf,
@@ -206,30 +201,6 @@ export const Header: React.FC<HeaderProps> = ({
               )}
             </div>
 
-            {!hasGoogleAuth && (
-              <button
-                id="btn-asociados-google-login"
-                type="button"
-                onClick={onGoogleLogin}
-                disabled={isSyncing}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black bg-white text-[#8A185B] hover:bg-pink-50 transition-all shadow-sm active:scale-98 cursor-pointer disabled:opacity-60"
-              >
-                <LogIn className="w-4 h-4 text-[#8A185B]" />
-                <span>Conectar Google</span>
-              </button>
-            )}
-
-            <button
-              id="btn-sync-asociados-sheets"
-              type="button"
-              onClick={onSyncSheets}
-              disabled={isSyncing}
-              title="Actualizar información en vivo desde Google Sheets"
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black text-white bg-gradient-to-r from-[#E86C1D] to-[#D55F17] hover:from-[#D55F17] hover:to-[#B84E0F] border border-[#E86C1D]/30 transition-all shadow-sm active:scale-98 cursor-pointer disabled:opacity-60"
-            >
-              <RefreshCw className={`w-4 h-4 text-white ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>{isSyncing ? 'Sincronizando...' : 'Sincronizar Sheets'}</span>
-            </button>
           </div>
         </div>
       </div>

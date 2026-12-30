@@ -328,9 +328,6 @@ export const IsrReport: React.FC<IsrReportProps> = ({
     return 'multiple';
   }, [isAllMesesSelected, selectedMeses]);
 
-  const isCurrentIsrPeriodFromDb = isAllMesesSelected
-    ? Boolean(isrDbPeriods['acumulado'])
-    : selectedMeses.some((m) => Boolean(isrDbPeriods[m.toLowerCase()]));
 
   const formatMesLabel = (mesId: string) => {
     const clean = mesId.trim().toLowerCase();
@@ -1494,33 +1491,7 @@ export const IsrReport: React.FC<IsrReportProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-end md:self-center">
-          {(isCurrentIsrPeriodFromDb || hasIsrData) && (
-            <span
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-black bg-emerald-500/95 text-white border border-emerald-300 shadow-2xs"
-              title="Información sincronizada desde Google Sheets"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              Google Sheets al día
-            </span>
-          )}
 
-          <button
-            type="button"
-            disabled={isSyncingSheets}
-            onClick={() => {
-              const cfg = loadDriveConfig();
-              if (!isDriveTokenValid(cfg)) {
-                void handleGoogleLoginAndSync();
-              } else {
-                void performIsrSheetsSync();
-              }
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-[#E86C1D] hover:bg-[#d45f17] text-white border border-amber-300/70 transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-60"
-            title="Sincronizar información de ISR directamente desde Google Sheets"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheets ? 'animate-spin' : ''}`} />
-            <span>{isSyncingSheets ? 'Sincronizando...' : 'Sincronizar Google Sheets'}</span>
-          </button>
 
           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black bg-rose-600 text-white border border-rose-500 shadow-2xs">
             <AlertTriangle className="w-3.5 h-3.5 text-white" />

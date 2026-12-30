@@ -727,7 +727,6 @@ export const IvaReport: React.FC<IvaReportProps> = ({
     return 'acumulado';
   }, [selectedTrimestres]);
 
-  const activeIvaDbOverride = ivaDbPeriods[activeIvaPeriodKey];
 
   // Opciones de Periodo y Año: Desplegado por mes de Enero a Diciembre (desbloquea automáticamente meses cargados en BD)
   const mesesList = useMemo(() => {
@@ -2253,33 +2252,7 @@ export const IvaReport: React.FC<IvaReportProps> = ({
             EN SEGUIMIENTO (KPI {displayKpi})
           </span>
 
-          {(activeIvaDbOverride || hasIvaData) && (
-            <span
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-black bg-emerald-500/95 text-white border border-emerald-300 shadow-2xs"
-              title="Información sincronizada desde Google Sheets"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              Google Sheets al día
-            </span>
-          )}
 
-          <button
-            type="button"
-            disabled={isSyncingSheets}
-            onClick={() => {
-              const cfg = loadDriveConfig();
-              if (!isDriveTokenValid(cfg)) {
-                void handleGoogleLoginAndSync();
-              } else {
-                void performIvaSheetsSync();
-              }
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-[#E86C1D] hover:bg-[#d45f17] text-white border border-amber-300/60 transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-60"
-            title="Sincronizar información de IVA directamente desde Google Sheets"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 text-amber-100 ${isSyncingSheets ? 'animate-spin' : ''}`} />
-            <span>{isSyncingSheets ? 'Sincronizando...' : 'Sincronizar Google Sheets'}</span>
-          </button>
 
           {/* Menú de Opciones PDF: Reporte Completo (1, 2 y 3) o por Tablero individual */}
           <div className="relative inline-flex items-center" ref={refPdfMenu}>

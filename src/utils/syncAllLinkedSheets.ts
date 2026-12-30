@@ -23,6 +23,7 @@ export interface LinkedSyncBatchSummary {
   asociadosOk: boolean;
   cuentasMayorOk: boolean;
   creditoOk: boolean;
+  inventarioOk: boolean;
   proveedoresOk: boolean;
   ligadoOk: boolean;
   mercaderiasOk: boolean;
@@ -99,7 +100,7 @@ export async function syncAllSubBoardsFromGoogleSheets(
       '8. Interempresas',
       '9. Asociados',
       '10. Cuentas de Mayor',
-      '1/3/11/12. Crédito, Proveedores, Ligado y Mercaderías',
+      '1/2/3/11/12. Crédito, Inventario, Proveedores, Ligado y Mercaderías',
     ];
     const errors: string[] = [];
     results.forEach((r, idx) => {
@@ -117,6 +118,7 @@ export async function syncAllSubBoardsFromGoogleSheets(
     const cuentasMayorOk = results[5].status === 'fulfilled';
     const opResult = results[6].status === 'fulfilled' ? results[6].value : null;
     const creditoOk = Boolean(opResult?.credito);
+    const inventarioOk = Boolean(opResult?.inventario);
     const proveedoresOk = Boolean(opResult?.proveedores);
     const ligadoOk = Boolean(opResult?.ligado);
     const mercaderiasOk = Boolean(opResult?.mercaderias);
@@ -132,6 +134,7 @@ export async function syncAllSubBoardsFromGoogleSheets(
       asociadosOk,
       cuentasMayorOk,
       creditoOk,
+      inventarioOk,
       proveedoresOk,
       ligadoOk,
       mercaderiasOk,
@@ -146,6 +149,7 @@ export async function syncAllSubBoardsFromGoogleSheets(
       asociadosOk,
       cuentasMayorOk,
       creditoOk,
+      inventarioOk,
       proveedoresOk,
       ligadoOk,
       mercaderiasOk,

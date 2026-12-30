@@ -19,8 +19,6 @@ import {
   RotateCcw,
   Calendar,
   Clock,
-  LogIn,
-  RefreshCw,
 } from 'lucide-react';
 import {
   CONC_ING_MERCADERIAS_METADATA,
@@ -59,11 +57,7 @@ export const ConcIngMercaderiasReport: React.FC<ConcIngMercaderiasReportProps> =
   const { unit } = useCurrencyUnit();
   const {
     mercaderias,
-    isSyncing,
-    needsAuth,
     syncError,
-    refreshFromSheets,
-    connectGoogleAndSync,
   } = useOperativosSheets(true);
 
   const [selectedPeriodos, setSelectedPeriodos] = useState<string[]>(['todos']);
@@ -345,28 +339,6 @@ export const ConcIngMercaderiasReport: React.FC<ConcIngMercaderiasReportProps> =
             {currentKpi >= 2.8 ? 'META CUMPLIDA' : currentKpi >= 2.0 ? 'EN SEGUIMIENTO' : 'ATENCIÓN REQUERIDA'} (KPI {formatKpi(currentKpi)})
           </span>
 
-          {needsAuth ? (
-            <button
-              type="button"
-              onClick={connectGoogleAndSync}
-              disabled={isSyncing}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-amber-400 hover:bg-amber-300 text-slate-900 border border-amber-200 transition-all shadow-2xs cursor-pointer disabled:opacity-60"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              {isSyncing ? 'Conectando...' : 'Conectar Google Sheets'}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void refreshFromSheets()}
-              disabled={isSyncing}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-white/15 hover:bg-white/25 text-white border border-white/30 transition-all shadow-2xs cursor-pointer disabled:opacity-60"
-              title="Actualizar Mercaderías desde Google Sheets (hoja MERCADERIAS)"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              {isSyncing ? 'Sincronizando...' : 'Actualizar Sheets'}
-            </button>
-          )}
 
           <PdfExportButton
             elementId="rubro-conc-ing-mercaderias"

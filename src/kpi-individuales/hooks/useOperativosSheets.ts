@@ -10,6 +10,7 @@ import {
 import { requestGoogleAccessToken } from '../../utils/googleAuth';
 import {
   loadCachedCredito,
+  loadCachedInventario,
   loadCachedLigado,
   loadCachedMercaderias,
   loadCachedProveedores,
@@ -20,6 +21,7 @@ import {
   OperativosSheetsAuthRequiredError,
   syncOperativosFromGoogleSheets,
   type CarteraCreditoSheetData,
+  type InventarioCtoVtasSheetData,
   type LigadoSheetData,
   type MercaderiasSheetData,
   type ProveedoresSheetData,
@@ -27,6 +29,7 @@ import {
 
 export interface OperativosSheetsState {
   credito: CarteraCreditoSheetData | null;
+  inventario: InventarioCtoVtasSheetData | null;
   proveedores: ProveedoresSheetData | null;
   ligado: LigadoSheetData | null;
   mercaderias: MercaderiasSheetData | null;
@@ -40,6 +43,7 @@ export interface OperativosSheetsState {
 
 export function useOperativosSheets(autoSyncIfMissing = false): OperativosSheetsState {
   const [credito, setCredito] = useState<CarteraCreditoSheetData | null>(null);
+  const [inventario, setInventario] = useState<InventarioCtoVtasSheetData | null>(null);
   const [proveedores, setProveedores] = useState<ProveedoresSheetData | null>(null);
   const [ligado, setLigado] = useState<LigadoSheetData | null>(null);
   const [mercaderias, setMercaderias] = useState<MercaderiasSheetData | null>(null);
@@ -51,22 +55,24 @@ export function useOperativosSheets(autoSyncIfMissing = false): OperativosSheets
   const hasAnyCachedRef = useRef<boolean>(false);
 
   const hydrateFromCache = useCallback(async () => {
-    const [c, p, l, m] = await Promise.all([
+    const [c, inv, p, l, m] = await Promise.all([
       loadCachedCredito(),
+      loadCachedInventario(),
       loadCachedProveedores(),
       loadCachedLigado(),
       loadCachedMercaderias(),
     ]);
     if (c?.data) setCredito(c.data);
+    if (inv?.data) setInventario(inv.data);
     if (p?.data) setProveedores(p.data);
     if (l?.data) setLigado(l.data);
     if (m?.data) setMercaderias(m.data);
 
-    const latestSync = c?.syncedAt || p?.syncedAt || l?.syncedAt || m?.syncedAt || null;
+    const latestSync = c?.syncedAt || inv?.syncedAt || p?.syncedAt || l?.syncedAt || m?.syncedAt || null;
     if (latestSync) setLastSyncedAt(latestSync);
 
-    const hasAll = Boolean(c?.data && p?.data && l?.data && m?.data);
-    hasAnyCachedRef.current = Boolean(c?.data || p?.data || l?.data || m?.data);
+    const hasAll = Boolean(c?.data && inv?.data && p?.data && l?.data && m?.data);
+    hasAnyCachedRef.current = Boolean(c?.data || inv?.data || p?.data || l?.data || m?.data);
     return hasAll;
   }, []);
 
@@ -85,6 +91,7 @@ export function useOperativosSheets(autoSyncIfMissing = false): OperativosSheets
         lastSyncedTokenRef.current = tokenToUse || '';
         await saveCachedOperativosBundle(bundle);
         if (bundle.credito) setCredito(bundle.credito);
+        if (bundle.inventario) setInventario(bundle.inventario);
         if (bundle.proveedores) setProveedores(bundle.proveedores);
         if (bundle.ligado) setLigado(bundle.ligado);
         if (bundle.mercaderias) setMercaderias(bundle.mercaderias);
@@ -161,6 +168,9 @@ export function useOperativosSheets(autoSyncIfMissing = false): OperativosSheets
       subscribeLinkedSheetsCache('credito', () => {
         void hydrateFromCache();
       }),
+      subscribeLinkedSheetsCache('inventario', () => {
+        void hydrateFromCache();
+      }),
       subscribeLinkedSheetsCache('proveedores', () => {
         void hydrateFromCache();
       }),
@@ -189,6 +199,7 @@ export function useOperativosSheets(autoSyncIfMissing = false): OperativosSheets
 
   return {
     credito,
+    inventario,
     proveedores,
     ligado,
     mercaderias,
